@@ -93,6 +93,30 @@ fi
 fbink -qpm -y -2 "Start Generating..."
 fbink -qpm -y -2 "Checking reading data..."
 "$BACKUP_DIR/sync.sh" analytics
+"$BACKUP_DIR/sync.sh" books
+
+# Upgrade existing monthly JSON files that predate IsFinished.
+# Each file is migrated once, and files already containing IsFinished are kept.
+JSON_SCHEMA_DIR="$DATA_DIR/.json-schema-v1"
+mkdir -p "$JSON_SCHEMA_DIR"
+for existing_file in "$DATA_DIR"/????-??.json; do
+	[ -f "$existing_file" ] || continue
+	existing_name=$(basename "$existing_file")
+	existing_month=${existing_name%.json}
+	migration_marker="$JSON_SCHEMA_DIR/$existing_month"
+
+	[ -f "$migration_marker" ] && continue
+
+	if grep -q '"IsFinished"[[:space:]]*:' "$existing_file"; then
+		: >"$migration_marker"
+		continue
+	fi
+
+	rm -f "$DATA_DIR/.statistics-changed-$existing_month"
+	rm -f "$FINALIZED_DIR/$existing_month"
+	"$CALENDAR_DIR/calculateReadingStatistics.sh" "$existing_month"
+	: >"$migration_marker"
+done
 
 finalized_marker="$FINALIZED_DIR/$target_month"             #finalized_marker 表示該月份已經在下一個月完成最終統計 = data/.finalized/2026-03
 change_marker="$DATA_DIR/.statistics-changed-$target_month" #JSON 有變更時，標記日曆圖片需要重新產生

@@ -48,13 +48,27 @@ rm -f "$CHANGE_MARKER"
 .headers on
 .mode json
 SELECT
-    Date,
-    Title,
-    Author,
-    CAST(printf('%.1f', SUM(ReadingTime) / 60.0) AS REAL) AS TotalMinutesRead
-FROM Analytics
-WHERE strftime('%Y-%m', datetime(Date)) = '$target_month'
-GROUP BY Date, Title
+    a.Date,
+    a.Title,
+    a.Author,
+    CAST(printf('%.1f', SUM(a.ReadingTime) / 60.0) AS REAL) AS TotalMinutesRead,
+    CASE WHEN EXISTS (
+        SELECT 1
+        FROM Books b
+        WHERE b.___PercentRead = 100
+          AND substr(b.DateLastRead, 1, 10) = a.Date
+          AND (
+              b.Title = a.Title
+              OR b.BookTitle = a.Title
+          )
+          AND (
+              b.Attribution = a.Author
+              OR b.Author = a.Author
+          )
+    ) THEN 1 ELSE 0 END AS IsFinished
+FROM Analytics AS a
+WHERE strftime('%Y-%m', datetime(a.Date)) = '$target_month'
+GROUP BY a.Date, a.Title, a.Author
 HAVING TotalMinutesRead >= 1;
 EOF
 

@@ -146,9 +146,11 @@ func main() {
 
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
 	if *logPath != "" {
-		if f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
+		if f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 			defer f.Close()
 			log.SetOutput(io.MultiWriter(os.Stderr, f))
+		} else {
+			log.Printf("open log %s failed: %v", *logPath, err)
 		}
 	}
 

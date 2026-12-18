@@ -31,11 +31,9 @@ Before you run it, I suggest that you backup your device first to avoid any pote
 │   ├── fake.json // mock data
 │
 ├── fonts // bundled font and its license
-│   ├── NotoSansCJKtc-Regular.otf
+│   ├── NotoSansTC-Regular.ttf
+│   ├── NotoSansTC-Bold.ttf
 │   └── OFL.txt
-│
-├── image // output image
-│   ├── YYYY-MM.png // each month image
 │
 .adds/
 ├── nm/
@@ -51,10 +49,11 @@ Before you run it, I suggest that you backup your device first to avoid any pote
     │   └── hs-kobo-backup.log
     ├── backup/ // supplied by hs-kobo-backup
     └── reading-calendar/
-        ├── config.ini // customizable configurations
         ├── calculateReadingStatistics.sh // export monthly statistics
         ├── readingCalendar.sh // coordinate sync, statistics, cache, and display
-        └── readingCalendar.py // create reading calendar
+        ├── reading-calendar // Go calendar application
+        ├── fonts/
+        └── assets/
 ```
 
 - **HsKobo.sqlite**
@@ -71,17 +70,16 @@ Before you run it, I suggest that you backup your device first to avoid any pote
 
 1. Install [KoboStuff](https://www.mobileread.com/forums/showthread.php?t=225030), find KoboStuff in the threads, download and install it.
 2. Install [NickelMenu](https://pgaskin.net/NickelMenu/)
-3. Python is not included in KoboStuff. You need to use telnet to access Kobo and run `tmux new -s kobo update-kobostuff Python`.
-4. Download `KoboRoot.tgz` from the latest
+3. Download `KoboRoot.tgz` from the latest
    [release](https://github.com/hsuan9522/kobo-reading-calendar/releases).
-5. Copy `KoboRoot.tgz` to the `.kobo/` folder on your Kobo, then safely eject
+4. Copy `KoboRoot.tgz` to the `.kobo/` folder on your Kobo, then safely eject
    the device. Kobo will install it and restart automatically.
-6. The same package can be used for both a first install and an upgrade.
-   Existing reading data and `config.ini` settings are preserved.
+5. The same package can be used for both a first install and an upgrade.
+   Existing reading data is preserved.
 
 ```
-menu_item   :main   :Last Month   :cmd_spawn  :quiet:/mnt/onboard/.adds/nickel-hs/reading-calendar/readingCalendar.sh --previous
-menu_item   :main   :This Month   :cmd_spawn      :quiet:/mnt/onboard/.adds/nickel-hs/reading-calendar/readingCalendar.sh --current
+menu_item   :main   :閱讀日曆   :cmd_spawn  :quiet:/mnt/onboard/.adds/nickel-hs/reading-calendar/readingCalendar.sh
+menu_item   :reader   :閱讀日曆   :cmd_spawn  :quiet:/mnt/onboard/.adds/nickel-hs/reading-calendar/readingCalendar.sh
 ```
 
 ## Uninstall
@@ -109,57 +107,26 @@ To remove both Reading Calendar and HS Kobo Backup, just delete the complete `.a
 Safely eject and restart the Kobo after deleting the files so NickelMenu reloads
 its configuration.
 
-## Configuration:
-
-Here are the customizable settings:
-
-```ini
-[General]
-max_event = 4	# Max books/day to display; if exceeded, show "+more".
-max_image = 2   # Maximum image storage in /image.
-event_height = 30 # Height of each book's event **v3.0**
-
-[Color]
-event_bg = #999999, #444444, #BBBBBB, #666666	# Four gray background for events.
-event_tx = #000000, #DDDDDD, #000000, #DDDDDD	# Pair text color with event_bg, e.g., #999999 background with #000000 text.
-
-[Font]
-font_family = NotoSansCJKtc-Regular.otf	# File name of the font in /fonts.
-font_sm = 17	# Font sizes for different levels.
-font_base = 19
-font_md = 22
-font_lg = 34
-```
-
 The bundled font is
 [Noto Sans CJK Traditional Chinese](https://github.com/notofonts/noto-cjk),
 licensed under the SIL Open Font License 1.1. See `fonts/OFL.txt` for the full
-license text. Existing installations whose preserved `config.ini` still names
-`msjh.ttc` automatically fall back to the bundled Noto font after upgrading.
+license text.
 
 ## Testing
 
 Generate a preview for a supported Kobo model without FBInk or a connected
 device:
 
-Install the desktop preview dependency:
-
-```sh
-python -m pip install -r requirements-preview.txt
-```
-
 Test commands:
 
 ```sh
-python readingCalendar.py --model nia
+go run . -preview preview -data data -month 2024-02 -w 758 -h 1024
 ```
 
 or
 
 ```sh
-python readingCalendar.py --model libra-colour \
-    --data data/2024-02.json \
-    --month 2024-02
+go run . -preview preview -data data -month 2024-02 -w 1264 -h 1680
 ```
 
 Supported model names:
@@ -178,8 +145,7 @@ The generated images are written to `preview/`.
 The complete local shell workflow can also be tested without FBInk or a Kobo:
 
 ```sh
-./readingCalendar.sh --current --dev nia
-./readingCalendar.sh --previous --dev libra
+./readingCalendar.sh --dev
 ```
 
 Local mode reads the repository's `HsKobo.sqlite`, uses the computer's

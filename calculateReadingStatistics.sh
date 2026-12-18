@@ -32,7 +32,6 @@ case "$mode" in
 esac
 
 DATA_DIR="$CALENDAR_DIR/data"
-CHANGE_MARKER="$DATA_DIR/.statistics-changed-$target_month"
 output_file="$DATA_DIR/$target_month.json"
 temporary_file="$DATA_DIR/.$target_month.json.$$"
 
@@ -42,7 +41,6 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 mkdir -p "$DATA_DIR"
-rm -f "$CHANGE_MARKER"
 
 "$SQLITE" "$DATABASE" <<EOF > "$temporary_file"
 .headers on
@@ -78,5 +76,4 @@ fi
 
 if [ ! -f "$output_file" ] || ! cmp -s "$temporary_file" "$output_file"; then
     mv "$temporary_file" "$output_file"
-    : > "$CHANGE_MARKER"
 fi

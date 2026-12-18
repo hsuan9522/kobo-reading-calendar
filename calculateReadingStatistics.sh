@@ -50,6 +50,13 @@ SELECT
     a.Title,
     a.Author,
     CAST(printf('%.1f', SUM(a.ReadingTime) / 60.0) AS REAL) AS TotalMinutesRead,
+    CAST(printf('%.1f', (
+        SELECT SUM(history.ReadingTime) / 60.0
+        FROM Analytics history
+        WHERE history.Title = a.Title
+          AND history.Author = a.Author
+          AND date(history.Date) <= date(a.Date)
+    )) AS REAL) AS TotalBookMinutesRead,
     CASE WHEN EXISTS (
         SELECT 1
         FROM Books b

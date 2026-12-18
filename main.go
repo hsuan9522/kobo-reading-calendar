@@ -303,6 +303,14 @@ loop:
 			case "prev":
 				if data.Page > 1 {
 					data.Page--
+					loading, err := RenderLoadingOverlay(img, *screenW, *screenH, *fontReg, *fontBold)
+					if err != nil {
+						log.Printf("render loading failed: %v", err)
+					} else {
+						img = loading
+						hits = map[string]rect{}
+						draw()
+					}
 					if err := rerender(); err != nil {
 						log.Printf("render failed: %v", err)
 						continue
@@ -312,12 +320,50 @@ loop:
 			case "next":
 				if data.Page < data.Pages {
 					data.Page++
+					loading, err := RenderLoadingOverlay(img, *screenW, *screenH, *fontReg, *fontBold)
+					if err != nil {
+						log.Printf("render failed: %v", err)
+					} else {
+						img = loading
+						hits = map[string]rect{}
+						draw()
+					}
 					if err := rerender(); err != nil {
 						log.Printf("render failed: %v", err)
 						continue
 					}
 					draw()
 				}
+			case "month_reset":
+				now := time.Now()
+				targetMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+				if currentMonth.Equal(targetMonth) {
+					continue
+				}
+				currentPage := data.Page
+				loading, err := RenderLoadingOverlay(img, *screenW, *screenH, *fontReg, *fontBold)
+				if err != nil {
+					log.Printf("render loading failed: %v", err)
+				} else {
+					img = loading
+					hits = map[string]rect{}
+					draw()
+				}
+				currentMonth = targetMonth
+				nextData, err := LoadStats(*dataDir, currentMonth.Format("2006-01"))
+				if err != nil {
+					log.Printf("load month %s failed: %v", currentMonth.Format("2006-01"), err)
+					continue
+				}
+				data = nextData
+				if currentPage <= data.Pages {
+					data.Page = currentPage
+				}
+				if err := rerender(); err != nil {
+					log.Printf("render failed: %v", err)
+					continue
+				}
+				draw()
 			case "month_prev", "month_next":
 				if name == "month_prev" {
 					earliestMonth := time.Date(2023, time.January, 1, 0, 0, 0, 0, time.Local)
@@ -335,6 +381,15 @@ loop:
 					}
 					currentMonth = currentMonth.AddDate(0, 1, 0)
 				}
+				loading, err := RenderLoadingOverlay(img, *screenW, *screenH, *fontReg, *fontBold)
+				if err != nil {
+					log.Printf("render loading failed: %v", err)
+				} else {
+					img = loading
+					hits = map[string]rect{}
+					draw()
+				}
+				currentPage := data.Page
 				monthKey := currentMonth.Format("2006-01")
 				nextData, err := LoadStats(*dataDir, monthKey)
 				if err != nil {
@@ -347,8 +402,8 @@ loop:
 					continue
 				}
 				data = nextData
-				if *page == 2 && data.Pages >= 2 {
-					data.Page = 2
+				if currentPage <= data.Pages {
+					data.Page = currentPage
 				}
 				if err := rerender(); err != nil {
 					log.Printf("render failed: %v", err)

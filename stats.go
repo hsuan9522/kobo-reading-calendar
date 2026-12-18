@@ -9,14 +9,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/color"
+	stdpng "image/png"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fogleman/gg"
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 )
@@ -50,11 +54,38 @@ type StatsData struct {
 	Calendar     []CalendarDay
 }
 
+var (
+	iconCacheMu sync.Mutex
+	iconCache   = make(map[string]image.Image)
+)
+
+func loadIcon(path string) (image.Image, error) {
+	iconCacheMu.Lock()
+	defer iconCacheMu.Unlock()
+	if cached := iconCache[path]; cached != nil {
+		return cached, nil
+	}
+
+	f, err := os.Open(besideExe(path))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	src, err := stdpng.Decode(f)
+	if err != nil {
+		return nil, err
+	}
+	iconCache[path] = src
+	return src, nil
+}
+
 type readingJSONRecord struct {
 	Date             string
 	Title            string
 	Author           string
 	TotalMinutesRead float64
+	IsFinished       int
 }
 
 // LoadStats loads a YYYY-MM monthly JSON file and builds the data consumed by
@@ -115,7 +146,9 @@ func LoadStats(dataDir, monthKey string) (StatsData, error) {
 
 		day := date.Day()
 		daily[day-1] += minutes
-		bookMinutes[title] += minutes
+		if record.IsFinished == 1 {
+			bookMinutes[title] += minutes
+		}
 		if calendarByDay[day] == nil {
 			calendarByDay[day] = make(map[string]int)
 		}
@@ -237,8 +270,9 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 	r.dc.Clear()
 
 	const (
-		L = 18.0  // 左邊界
-		R = 348.0 // 右邊界
+		L       = 18.0  // 左邊界
+		R       = 348.0 // 右邊界
+		footTop = 444.0
 	)
 	k := r.k
 	hits := map[string]rect{}
@@ -252,11 +286,8 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 	r.hline(L, R, 38, 1.2, 0)
 
 	// ---- 標題列：‹  2024 年 2 月閱讀統計  › ----
-	if d.Page == 2 {
-		r.text(fmt.Sprintf("%d 年 %d 月閱讀日曆", d.Year, d.Month), 183, 53, 15, true, 0, 0.5, 0.5)
-	} else {
-		r.text(fmt.Sprintf("%d 年 %d 月閱讀統計", d.Year, d.Month), 183, 53, 15, true, 0, 0.5, 0.5)
-	}
+	r.text(fmt.Sprintf("%d 年 %d 月", d.Year, d.Month), 183, 53, 15, true, 0, 0.5, 0.5)
+
 	prevEnabled := d.Year > 2023 || d.Year == 2023 && d.Month > 1
 	now := time.Now()
 	nextEnabled := d.Year < now.Year() || d.Year == now.Year() && d.Month < int(now.Month())
@@ -307,43 +338,83 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 
 	// ---- 每日閱讀時間（長條圖）----
 	r.text("每日閱讀時間", L, 146, 10.5, true, 0, 0, 0.5)
-	r.text(fmt.Sprintf("分鐘．%d 月", d.Month), R, 146, 8, false, 110, 1, 0.5)
+	r.text("分鐘．日", R, 146, 8, false, 110, 1, 0.5)
 	r.drawBarChart(d.Daily, 40, R, 162, 209)
 
 	// ---- 閱讀趨勢（全年熱度圖）----
-	r.text("閱讀趨勢", L, 236, 10.5, true, 0, 0, 0.5)
-	r.text(fmt.Sprintf("%d 全年", d.Year), R, 236, 8, false, 110, 1, 0.5)
-	r.drawHeatmap(d, L, R, 250, 278)
+	r.text("閱讀趨勢", L, 233, 10.5, true, 0, 0, 0.5)
+	r.font(true, 10.5)
+	titleWidth, _ := r.dc.MeasureString("閱讀趨勢")
+	r.text(fmt.Sprintf(" / %d 全年", d.Year), L+titleWidth/r.k+2, 234, 8, false, 110, 0, 0.5)
+	// 圖例：少 □□□□□ 多
+	ly := 240.0 // 離月份標籤留出空隙
+	bs := 5.0   // 示意方塊大小
+	r.text("多", R, ly-3, 7.5, false, 90, 1, 0.5)
+	lx := R - 10 - bs
+	for i := 4; i >= 0; i-- {
+		r.gray(int(heatGray[i]))
+		r.dc.DrawRectangle(lx*k, (ly-bs/2)*k, bs*k, bs*k)
+		r.dc.Fill()
+		r.gray(120)
+		r.dc.SetLineWidth(0.6 * k)
+		r.dc.DrawRectangle(lx*k, (ly-bs/2)*k, bs*k, bs*k)
+		r.dc.Stroke()
+		lx -= bs + 2
+	}
+	r.text("少", lx+bs-1, ly-3, 7.5, false, 90, 1, 0.5)
+
+	r.drawHeatmap(d, L, R, 247, 293)
 
 	// ---- 分隔線 + 本月讀完 ----
 	r.hline(L, R, 316, 1.0, 0)
 	r.text("本月讀完", L, 325, 10.5, true, 0, 0, 0.5)
 	r.text("書名 / 閱讀總時長", R, 325, 8, false, 110, 1, 0.5)
-	const rowH = 19.5
-	for i, b := range d.Books {
-		if i >= 5 {
-			break
+	const rowH = 17.5
+	columnCapacity := monthlyColumnCapacity(345, footTop, rowH)
+	leftBooks, rightBooks, overflow := monthlyBookColumns(d.Books, columnCapacity)
+	drawMonthlyBookColumn := func(x0, x1 float64, books []BookStat) {
+		for i, b := range books {
+			cy := 345 + float64(i)*rowH
+			dur := fmt.Sprintf("/ %d 小時 %d 分", b.Minutes/60, b.Minutes%60)
+			r.font(false, 10)
+			dw, _ := r.dc.MeasureString(dur)
+			r.text(dur, x1, cy, 8, false, 30, 1, 0.5)
+			r.text(r.fit(b.Title, 9, x1-x0-dw/k-10), x0, cy, 10, false, 0, 0, 0.5)
 		}
+	}
+	colMid := L + (R-L)/2
+	if len(rightBooks) == 0 && overflow == 0 {
+		drawMonthlyBookColumn(L, R, leftBooks)
+	} else {
+		drawMonthlyBookColumn(L, colMid-6, leftBooks)
+	}
+	if len(rightBooks) > 0 {
+		drawMonthlyBookColumn(colMid+6, R, rightBooks)
+	}
+	if overflow > 0 {
+		colMid := L + (R-L)/2
+		cy := 345 + float64(columnCapacity-1)*rowH
+		r.text(fmt.Sprintf("+%d", overflow), R, cy, 10, true, 30, 1, 0.5)
+		r.hline(colMid+6, R, cy+rowH/2+3, 0.6, 200)
+	}
+	for i := 0; i < len(leftBooks); i++ {
 		cy := 345 + float64(i)*rowH
-		dur := fmt.Sprintf("/ %d 小時 %d 分", b.Minutes/60, b.Minutes%60)
-		r.font(false, 10)
-		dw, _ := r.dc.MeasureString(dur)
-		r.text(dur, R, cy, 10, false, 30, 1, 0.5)
-		r.text(r.fit(b.Title, 10, R-L-dw/k-10), L, cy, 10, false, 0, 0, 0.5)
-		r.hline(L, R, cy+rowH/2+3, 0.6, 200)
+		if i < len(leftBooks)-1 {
+			r.hline(L, R, cy+rowH/2+3, 0.6, 200)
+		}
 	}
 
 	// ---- 底部：關閉在左，上一頁／下一頁並排在右 ----
 	const (
-		footTop = 444.0
 		footBot = 494.0 // 畫布底（1448 / 2.93 ≈ 494）
 		btnH    = 23.0
 	)
 	by := (footTop+footBot)/2 - btnH/2
 	r.hline(L, R, footTop, 1.0, 0)
 	r.closeButton(L, by, 35, btnH)
-	r.pageButton(R-154, by, 74, btnH, "上一頁", d.Page > 1)
-	r.pageButton(R-74, by, 74, btnH, "下一頁", d.Page < d.Pages)
+	r.resetButton(L+41, by, 35, btnH)
+	r.pageButton(R-137, by, 65, btnH, "上一頁", d.Page > 1)
+	r.pageButton(R-65, by, 65, btnH, "下一頁", d.Page < d.Pages)
 	if d.Page > 1 {
 		addHit("prev", R-160, footTop, R-74, footBot)
 	}
@@ -351,6 +422,7 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 		addHit("next", R-80, footTop, R+6, footBot)
 	}
 	addHit("close", L-6, footTop, L+54, footBot)
+	addHit("month_reset", L+35, footTop, L+95, footBot)
 
 	if r.err != nil {
 		return nil, nil, r.err
@@ -436,7 +508,7 @@ func (r *renderer) drawBarChart(vals []int, x0, x1, top, bottom float64) {
 			continue
 		}
 		cx := x0 + (float64(day-1)+0.5)*slot
-		r.text(fmt.Sprintf("%d", day), cx, bottom+9, 7.5, false, 90, 0.5, 0.5)
+		r.text(fmt.Sprintf("%d", day), cx, bottom+6, 7.5, false, 90, 0.5, 0.5)
 	}
 }
 
@@ -456,9 +528,6 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 	daysInMonth := time.Date(d.Year, time.Month(d.Month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
 	weeks := (offset + daysInMonth + 6) / 7
 	rowH := 42.0
-	if weeks >= 6 {
-		rowH = 36.0
-	}
 
 	entriesByDay := make(map[int][]CalendarEntry)
 	for _, day := range d.Calendar {
@@ -554,9 +623,6 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 			if lane == 1 {
 				by = y + 23
 			}
-			if rowH == 36 && lane == 1 {
-				by = y + 22
-			}
 			color := bookColors[s.title]
 			r.gray(color.background)
 			r.dc.DrawRectangle(x0*r.k, by*r.k, (x1-x0)*r.k, 10*r.k)
@@ -597,9 +663,6 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 			for i, entry := range standalone {
 				if i >= 2 {
 					moreY := y + 40
-					if rowH == 36 {
-						moreY = y + 34
-					}
 					r.text("+more", L+float64(col+1)*colW-3, moreY, 6, true, 0, 1, 0.5)
 					break
 				}
@@ -618,9 +681,6 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 				by := y + 12
 				if lane == 1 {
 					by = y + 23
-				}
-				if rowH == 36 && lane == 1 {
-					by = y + 22
 				}
 				x0 := L + float64(col)*colW + 1
 				x1 := L + float64(col+1)*colW - 1
@@ -656,26 +716,43 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 		}
 	}
 
-	rowH2 := 17.5
-	for i := 0; i < len(order) && i < 5; i++ {
-		title := order[i]
-		minutes := aggregate[title]
-		cy := monthlyY + 15 + float64(i)*rowH2
-		r.text(title, L, cy, 9.5, false, 0, 0, 0.5)
-		r.text(fmt.Sprintf("/ %d 小時 %d 分", minutes/60, minutes%60), R, cy, 9.5, false, 70, 1, 0.5)
-		if i < len(order)-1 {
-			r.hline(L, R, cy+rowH2/2+3, 0.6, 200)
+	rowH2 := 15.5
+	const footTop = 444.0
+	titleCapacity := monthlyColumnCapacity(monthlyY+15, footTop, rowH2)
+	leftTitles, rightTitles, overflow := monthlyTitleColumns(order, titleCapacity)
+	drawMonthlyTitleColumn := func(x0, x1 float64, titles []string) {
+		for i, title := range titles {
+			minutes := aggregate[title]
+			cy := monthlyY + 15 + float64(i)*rowH2
+			dur := fmt.Sprintf("/ %d 小時 %d 分", minutes/60, minutes%60)
+			r.font(false, 9.5)
+			dw, _ := r.dc.MeasureString(dur)
+			r.text(r.fit(title, 9, x1-x0-dw/r.k-10), x0, cy, 9.5, false, 0, 0, 0.5)
+			r.text(dur, x1, cy, 8, false, 70, 1, 0.5)
 		}
 	}
+	colMid := L + (R-L)/2
+	if len(rightTitles) == 0 && overflow == 0 {
+		drawMonthlyTitleColumn(L, R, leftTitles)
+	} else {
+		drawMonthlyTitleColumn(L, colMid-6, leftTitles)
+	}
+	if len(rightTitles) > 0 {
+		drawMonthlyTitleColumn(colMid+6, R, rightTitles)
+	}
+	if overflow > 0 {
+		cy := monthlyY + 15 + float64(titleCapacity-1)*rowH2
+		r.text(fmt.Sprintf("+%d", overflow), R, cy, 9.5, true, 30, 1, 0.5)
+	}
 
-	const footTop = 444.0
 	const footBot = 494.0
 	const btnH = 23.0
 	by := (footTop+footBot)/2 - btnH/2
 	r.hline(L, R, footTop, 1.0, 0)
 	r.closeButton(L, by, 35, btnH)
-	r.pageButton(R-154, by, 74, btnH, "上一頁", d.Page > 1)
-	r.pageButton(R-74, by, 74, btnH, "下一頁", d.Page < d.Pages)
+	r.resetButton(L+41, by, 35, btnH)
+	r.pageButton(R-137, by, 65, btnH, "上一頁", d.Page > 1)
+	r.pageButton(R-65, by, 65, btnH, "下一頁", d.Page < d.Pages)
 	if d.Page > 1 {
 		addHit("prev", R-160, footTop, R-74, footBot)
 	}
@@ -683,9 +760,63 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 		addHit("next", R-80, footTop, R+6, footBot)
 	}
 	addHit("close", L-6, footTop, L+54, footBot)
+	addHit("month_reset", L+35, footTop, L+95, footBot)
 }
 
 var heatGray = [5]uint8{236, 200, 150, 90, 20}
+
+func monthlyColumnCapacity(firstRowY, footTop, rowHeight float64) int {
+	if rowHeight <= 0 {
+		return 1
+	}
+	lastRowLimit := footTop - 12
+	capacity := int(math.Floor((lastRowLimit-firstRowY)/rowHeight)) + 1
+	return max(1, capacity)
+}
+
+func monthlyBookColumns(books []BookStat, columnCapacity int) (left, right []BookStat, overflow int) {
+	columnCapacity = max(1, columnCapacity)
+	if len(books) <= 4 && len(books) <= columnCapacity {
+		return append([]BookStat(nil), books...), nil, 0
+	}
+	leftCount := min(len(books), columnCapacity)
+	if len(books) > 4 {
+		leftCount = min((len(books)+1)/2, columnCapacity)
+	}
+	remaining := len(books) - leftCount
+	rightCount := min(remaining, columnCapacity)
+	overflowCount := remaining - rightCount
+	if overflowCount > 0 && rightCount == columnCapacity {
+		rightCount--
+		overflowCount = remaining - rightCount
+	}
+	left = append([]BookStat(nil), books[:leftCount]...)
+	right = append([]BookStat(nil), books[leftCount:leftCount+rightCount]...)
+	overflow = overflowCount
+	return left, right, overflow
+}
+
+func monthlyTitleColumns(titles []string, columnCapacity int) (left, right []string, overflow int) {
+	columnCapacity = max(1, columnCapacity)
+	if len(titles) <= 4 && len(titles) <= columnCapacity {
+		return append([]string(nil), titles...), nil, 0
+	}
+	leftCount := min(len(titles), columnCapacity)
+	if len(titles) > 4 {
+		leftCount = min((len(titles)+1)/2, columnCapacity)
+	}
+	remaining := len(titles) - leftCount
+	rightCount := min(remaining, columnCapacity)
+	overflowCount := remaining - rightCount
+	if overflowCount > 0 && rightCount == columnCapacity {
+		rightCount--
+		overflowCount = remaining - rightCount
+	}
+	left = append([]string(nil), titles[:leftCount]...)
+	right = append([]string(nil), titles[leftCount:leftCount+rightCount]...)
+	overflow = overflowCount
+	return left, right, overflow
+}
 
 func (r *renderer) drawHeatmap(d StatsData, x0, x1, top, bottom float64) {
 	k := r.k
@@ -708,25 +839,8 @@ func (r *renderer) drawHeatmap(d StatsData, x0, x1, top, bottom float64) {
 	for m := 1; m <= 12; m++ {
 		yd := time.Date(d.Year, time.Month(m), 1, 0, 0, 0, 0, time.UTC).YearDay() - 1
 		c := (yd + off) / 7
-		r.text(fmt.Sprintf("%d月", m), x0+float64(c)*cw, bottom+9, 8, false, 60, 0, 0.5)
+		r.text(fmt.Sprintf("%d月", m), x0+float64(c)*cw, bottom+4, 8, false, 60, 0, 0.5)
 	}
-
-	// 圖例：少 □□□□□ 多
-	ly := bottom + 27.0 // 離月份標籤留出空隙
-	bs := 8.0
-	r.text("多", x1-2, ly-3, 7.5, false, 90, 1, 0.5)
-	lx := x1 - 12 - bs
-	for i := 4; i >= 0; i-- {
-		r.gray(int(heatGray[i]))
-		r.dc.DrawRectangle(lx*k, (ly-bs/2)*k, bs*k, bs*k)
-		r.dc.Fill()
-		r.gray(120)
-		r.dc.SetLineWidth(0.6 * k)
-		r.dc.DrawRectangle(lx*k, (ly-bs/2)*k, bs*k, bs*k)
-		r.dc.Stroke()
-		lx -= bs + 2
-	}
-	r.text("少", lx+bs-1, ly-3, 7.5, false, 90, 1, 0.5)
 }
 
 // circleButton 畫圓形按鈕，dir=-1 是「‹」，+1 是「›」。
@@ -753,20 +867,32 @@ func (r *renderer) circleButton(cx, cy, rad float64, dir float64, enabled bool) 
 	r.dc.Stroke()
 }
 
+func (r *renderer) drawIcon(path string, x, y, w, h float64, logicalSize int) bool {
+	src, err := loadIcon(path)
+	if err != nil {
+		return false
+	}
+
+	size := max(1, int(math.Round(float64(logicalSize)*r.k)))
+	icon := image.NewRGBA(image.Rect(0, 0, size, size))
+	xdraw.CatmullRom.Scale(icon, icon.Bounds(), src, src.Bounds(), xdraw.Over, nil)
+
+	dx := int(math.Round((x+w/2)*r.k)) - size/2
+	dy := int(math.Round((y+h/2)*r.k)) - size/2
+	r.dc.DrawImage(icon, dx, dy)
+	return true
+}
+
 // closeButton 畫與上下頁同樣式的圓角框，中間是 ✕ 圖示。
 func (r *renderer) closeButton(x, y, w, h float64) {
-	k := r.k
 	r.roundRect(x, y, w, h, 5, 1.2, 0)
-	cx, cy, s := x+w/2, y+h/2, 4.0
-	r.gray(0)
-	r.dc.SetLineWidth(1.8 * k)
-	r.dc.SetLineCapRound()
-	r.dc.MoveTo((cx-s)*k, (cy-s)*k)
-	r.dc.LineTo((cx+s)*k, (cy+s)*k)
-	r.dc.Stroke()
-	r.dc.MoveTo((cx-s)*k, (cy+s)*k)
-	r.dc.LineTo((cx+s)*k, (cy-s)*k)
-	r.dc.Stroke()
+	r.drawIcon("assets/close.png", x, y, w, h, 17)
+}
+
+// resetButton 畫回到當月的環形箭頭圖示。
+func (r *renderer) resetButton(x, y, w, h float64) {
+	r.roundRect(x, y, w, h, 5, 1.2, 0)
+	r.drawIcon("assets/reset.png", x, y, w, h, 19)
 }
 
 func (r *renderer) pageButton(x, y, w, h float64, label string, enabled bool) {
@@ -777,6 +903,39 @@ func (r *renderer) pageButton(x, y, w, h float64, label string, enabled bool) {
 		r.roundRect(x, y, w, h, 5, 1.0, 200)
 		r.text(label, x+w/2, y+h/2-3, 10, false, 190, 0.5, 0.5)
 	}
+}
+
+// RenderLoadingOverlay 在目前畫面正中央疊加一個小型載入框。
+func RenderLoadingOverlay(base *image.Gray, w, h int, regPath, boldPath string) (*image.Gray, error) {
+	r := &renderer{
+		dc:    gg.NewContextForImage(base),
+		k:     float64(w) / 366.0,
+		reg:   regPath,
+		bold:  boldPath,
+		faces: map[string]font.Face{},
+	}
+
+	// 1. 先畫白底（記得乘上 r.k 縮放比例）
+	r.gray(255) // 若 255 不是白色請改用 r.dc.SetRGB(1, 1, 1)
+	r.dc.DrawRoundedRectangle((183-50)*r.k, (247-22)*r.k, 100*r.k, 44*r.k, 8*r.k)
+	r.dc.Fill()
+
+	// 2. 再呼叫你原本的黑框與文字（確保畫框前顏色有設回黑色）
+	r.roundRect(183-50, 247-22, 100, 44, 8, 1.2, 0)
+	r.text("載入中…", 183, 243, 13, true, 0, 0.5, 0.5)
+	if r.err != nil {
+		return nil, r.err
+	}
+
+	overlay := r.dc.Image().(*image.RGBA)
+	result := image.NewGray(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			c := overlay.RGBAAt(x, y)
+			result.SetGray(x, y, color.Gray{Y: uint8((int(c.R)*299 + int(c.G)*587 + int(c.B)*114) / 1000)})
+		}
+	}
+	return result, nil
 }
 
 // ---------- 繪圖底層 ----------

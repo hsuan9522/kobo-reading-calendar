@@ -64,6 +64,7 @@ cp -p "$PROJECT_DIR/readingCalendar.sh"            "$CALENDAR_DIR/"
 cp -p "$PROJECT_DIR/config.ini"                    "$CALENDAR_DIR/config.ini.default"
 
 cp -R "$PROJECT_DIR/fonts" "$CALENDAR_DIR/"
+cp -R "$PROJECT_DIR/assets" "$CALENDAR_DIR/"
 
 chmod +x "$NM_DIR/readingCalendar"
 chmod +x "$NM_DIR/hsBackup"

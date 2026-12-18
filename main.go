@@ -67,6 +67,16 @@ func abs(a int) int {
 	return a
 }
 
+func clampMonth(month, earliest, latest time.Time) time.Time {
+	if month.Before(earliest) {
+		return earliest
+	}
+	if month.After(latest) {
+		return latest
+	}
+	return month
+}
+
 // thickLine 用方形筆刷畫粗線，r 是筆刷半徑。
 func thickLine(img *image.Gray, x0, y0, x1, y1, r int, c color.Gray) {
 	steps := max(abs(x1-x0), abs(y1-y0))
@@ -129,6 +139,8 @@ func main() {
 		fontReg  = flag.String("font", "fonts/NotoSansTC-Regular.ttf", "一般字型 (.ttf)，相對路徑以執行檔所在資料夾為準")
 		fontBold = flag.String("fontbold", "fonts/NotoSansTC-Bold.ttf", "粗體字型 (.ttf)")
 		page     = flag.Int("page", 1, "預覽起始頁（1 或 2）")
+		dataDir  = flag.String("data", "/mnt/onboard/.adds/nickel-hs/reading-calendar/data", "每月 JSON 資料目錄")
+		monthArg = flag.String("month", time.Now().Format("2006-01"), "要顯示的月份（YYYY-MM）")
 	)
 	flag.Parse()
 
@@ -145,8 +157,19 @@ func main() {
 	*fontBold = besideExe(*fontBold)
 	log.Printf("fonts: %s | %s", *fontReg, *fontBold)
 
-	// 之後把 SampleStats() 換成真實資料；翻頁時改 data.Page 再重畫。
-	data := SampleStats()
+	*dataDir = besideExe(*dataDir)
+	currentMonth, err := time.Parse("2006-01", *monthArg)
+	if err != nil {
+		log.Fatalf("invalid month %q: %v", *monthArg, err)
+	}
+	earliestMonth := time.Date(2023, time.January, 1, 0, 0, 0, 0, time.Local)
+	now := time.Now()
+	latestMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+	currentMonth = clampMonth(currentMonth, earliestMonth, latestMonth)
+	data, err := LoadStats(*dataDir, currentMonth.Format("2006-01"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	if *page == 2 {
 		data.Page = 2
 	}
@@ -173,7 +196,7 @@ func main() {
 		if err := os.MkdirAll(*preview, 0o755); err != nil {
 			log.Fatal(err)
 		}
-		out := filepath.Join(*preview, "canvas.png")
+		out := filepath.Join(*preview, fmt.Sprintf("page%d.png", data.Page))
 		if err := writePNG(out, img); err != nil {
 			log.Fatal(err)
 		}
@@ -296,7 +319,42 @@ loop:
 					draw()
 				}
 			case "month_prev", "month_next":
-				log.Printf("%s pressed（之後在這裡換月份資料）", name)
+				if name == "month_prev" {
+					earliestMonth := time.Date(2023, time.January, 1, 0, 0, 0, 0, time.Local)
+					if currentMonth.Year() == earliestMonth.Year() && currentMonth.Month() == earliestMonth.Month() {
+						log.Println("already at earliest month: 2023-01")
+						continue
+					}
+					currentMonth = currentMonth.AddDate(0, -1, 0)
+				} else {
+					now := time.Now()
+					latestMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+					if currentMonth.Year() == latestMonth.Year() && currentMonth.Month() == latestMonth.Month() {
+						log.Println("already at latest month:", latestMonth.Format("2006-01"))
+						continue
+					}
+					currentMonth = currentMonth.AddDate(0, 1, 0)
+				}
+				monthKey := currentMonth.Format("2006-01")
+				nextData, err := LoadStats(*dataDir, monthKey)
+				if err != nil {
+					log.Printf("load month %s failed: %v", monthKey, err)
+					if name == "month_prev" {
+						currentMonth = currentMonth.AddDate(0, 1, 0)
+					} else {
+						currentMonth = currentMonth.AddDate(0, -1, 0)
+					}
+					continue
+				}
+				data = nextData
+				if *page == 2 && data.Pages >= 2 {
+					data.Page = 2
+				}
+				if err := rerender(); err != nil {
+					log.Printf("render failed: %v", err)
+					continue
+				}
+				draw()
 			}
 		case <-idleTimer.C:
 			log.Println("idle timeout, exiting")

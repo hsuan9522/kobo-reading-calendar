@@ -6,10 +6,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
+	"math"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/fogleman/gg"
@@ -44,6 +48,177 @@ type StatsData struct {
 	Habit        []uint8 // 全年每天的強度 0..4，index 0 = 1/1，長度 = 該年天數
 	Books        []BookStat
 	Calendar     []CalendarDay
+}
+
+type readingJSONRecord struct {
+	Date             string
+	Title            string
+	Author           string
+	TotalMinutesRead float64
+}
+
+// LoadStats loads a YYYY-MM monthly JSON file and builds the data consumed by
+// RenderStats. Missing monthly files are treated as no reading data.
+func LoadStats(dataDir, monthKey string) (StatsData, error) {
+	monthTime, err := time.Parse("2006-01", monthKey)
+	if err != nil {
+		return StatsData{}, fmt.Errorf("invalid month %q: %w", monthKey, err)
+	}
+
+	year, month := monthTime.Year(), int(monthTime.Month())
+	daysInMonth := time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	daily := make([]int, daysInMonth)
+	calendarByDay := make(map[int]map[string]int)
+	bookMinutes := make(map[string]int)
+
+	readRecords := func(path string) ([]readingJSONRecord, error) {
+		data, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			return []readingJSONRecord{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(string(data)) == "" {
+			return []readingJSONRecord{}, nil
+		}
+		var records []readingJSONRecord
+		if err := json.Unmarshal(data, &records); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		return records, nil
+	}
+
+	monthPath := filepath.Join(dataDir, monthKey+".json")
+	records, err := readRecords(monthPath)
+	if err != nil {
+		return StatsData{}, err
+	}
+
+	for _, record := range records {
+		date, err := time.Parse("2006-01-02", record.Date)
+		if err != nil {
+			continue
+		}
+		if date.Year() != year || int(date.Month()) != month {
+			continue
+		}
+
+		minutes := int(math.Round(record.TotalMinutesRead))
+		if minutes < 0 {
+			minutes = 0
+		}
+		title := strings.TrimSpace(record.Title)
+		if title == "" {
+			continue
+		}
+
+		day := date.Day()
+		daily[day-1] += minutes
+		bookMinutes[title] += minutes
+		if calendarByDay[day] == nil {
+			calendarByDay[day] = make(map[string]int)
+		}
+		calendarByDay[day][title] += minutes
+	}
+
+	calendarDays := make([]CalendarDay, 0, len(calendarByDay))
+	for day, entriesByTitle := range calendarByDay {
+		entries := make([]CalendarEntry, 0, len(entriesByTitle))
+		for title, minutes := range entriesByTitle {
+			entries = append(entries, CalendarEntry{Title: title, Minutes: minutes})
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].Minutes != entries[j].Minutes {
+				return entries[i].Minutes > entries[j].Minutes
+			}
+			return entries[i].Title < entries[j].Title
+		})
+		calendarDays = append(calendarDays, CalendarDay{Day: day, Entries: entries})
+	}
+	sort.Slice(calendarDays, func(i, j int) bool {
+		return calendarDays[i].Day < calendarDays[j].Day
+	})
+
+	books := make([]BookStat, 0, len(bookMinutes))
+	for title, minutes := range bookMinutes {
+		books = append(books, BookStat{Title: title, Minutes: minutes})
+	}
+	sort.Slice(books, func(i, j int) bool {
+		if books[i].Minutes != books[j].Minutes {
+			return books[i].Minutes > books[j].Minutes
+		}
+		return books[i].Title < books[j].Title
+	})
+
+	totalMinutes := 0
+	daysRead := 0
+	for _, minutes := range daily {
+		totalMinutes += minutes
+		if minutes > 0 {
+			daysRead++
+		}
+	}
+	avgMinutes := 0
+	if daysRead > 0 {
+		avgMinutes = int(math.Round(float64(totalMinutes) / float64(daysRead)))
+	}
+
+	daysInYear := time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC)
+	daysInYear = daysInYear.AddDate(1, 0, 0).Add(-24 * time.Hour)
+	habit := make([]uint8, daysInYear.YearDay())
+
+	pattern := filepath.Join(dataDir, fmt.Sprintf("%04d-*.json", year))
+	files, err := filepath.Glob(pattern)
+	if err != nil {
+		return StatsData{}, err
+	}
+	for _, path := range files {
+		records, err := readRecords(path)
+		if err != nil {
+			return StatsData{}, err
+		}
+		yearDaily := make(map[int]int)
+		for _, record := range records {
+			date, err := time.Parse("2006-01-02", record.Date)
+			if err != nil || date.Year() != year {
+				continue
+			}
+			minutes := int(math.Round(record.TotalMinutesRead))
+			if minutes > 0 {
+				yearDaily[date.YearDay()-1] += minutes
+			}
+		}
+		for index, minutes := range yearDaily {
+			if index >= len(habit) {
+				continue
+			}
+			switch {
+			case minutes >= 180:
+				habit[index] = 4
+			case minutes >= 120:
+				habit[index] = 3
+			case minutes >= 60:
+				habit[index] = 2
+			default:
+				habit[index] = 1
+			}
+		}
+	}
+
+	return StatsData{
+		Year:         year,
+		Month:        month,
+		Page:         1,
+		Pages:        2,
+		TotalMinutes: totalMinutes,
+		DaysRead:     daysRead,
+		AvgMinutes:   avgMinutes,
+		Daily:        daily,
+		Habit:        habit,
+		Books:        books,
+		Calendar:     calendarDays,
+	}, nil
 }
 
 // ---------- 主函式 ----------
@@ -82,10 +257,17 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 	} else {
 		r.text(fmt.Sprintf("%d 年 %d 月閱讀統計", d.Year, d.Month), 183, 53, 15, true, 0, 0.5, 0.5)
 	}
-	r.circleButton(30, 57, 10, -1)
-	r.circleButton(336, 57, 10, +1)
-	addHit("month_prev", 10, 40, 56, 80)
-	addHit("month_next", 310, 40, 356, 80)
+	prevEnabled := d.Year > 2023 || d.Year == 2023 && d.Month > 1
+	now := time.Now()
+	nextEnabled := d.Year < now.Year() || d.Year == now.Year() && d.Month < int(now.Month())
+	r.circleButton(30, 57, 10, -1, prevEnabled)
+	r.circleButton(336, 57, 10, +1, nextEnabled)
+	if prevEnabled {
+		addHit("month_prev", 10, 40, 56, 80)
+	}
+	if nextEnabled {
+		addHit("month_next", 310, 40, 356, 80)
+	}
 
 	if d.Page == 2 {
 		r.drawCalendarPage(d, L, R, hits, addHit)
@@ -491,7 +673,7 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 	const btnH = 23.0
 	by := (footTop+footBot)/2 - btnH/2
 	r.hline(L, R, footTop, 1.0, 0)
-	r.closeButton(L, by, 48, btnH)
+	r.closeButton(L, by, 35, btnH)
 	r.pageButton(R-154, by, 74, btnH, "上一頁", d.Page > 1)
 	r.pageButton(R-74, by, 74, btnH, "下一頁", d.Page < d.Pages)
 	if d.Page > 1 {
@@ -548,14 +730,23 @@ func (r *renderer) drawHeatmap(d StatsData, x0, x1, top, bottom float64) {
 }
 
 // circleButton 畫圓形按鈕，dir=-1 是「‹」，+1 是「›」。
-func (r *renderer) circleButton(cx, cy, rad float64, dir float64) {
+func (r *renderer) circleButton(cx, cy, rad float64, dir float64, enabled bool) {
 	k := r.k
-	r.gray(0)
+	if enabled {
+		r.gray(0)
+	} else {
+		r.gray(200)
+	}
 	r.dc.SetLineWidth(1 * k)
 	r.dc.DrawCircle(cx*k, cy*k, rad*k)
 	r.dc.Stroke()
 	s := 3.2
 	r.dc.SetLineWidth(1.6 * k)
+	if enabled {
+		r.gray(0)
+	} else {
+		r.gray(190)
+	}
 	r.dc.MoveTo((cx-dir*s*0.5)*k, (cy-s*1.3)*k)
 	r.dc.LineTo((cx+dir*s*0.5)*k, cy*k)
 	r.dc.LineTo((cx-dir*s*0.5)*k, (cy+s*1.3)*k)

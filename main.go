@@ -126,7 +126,7 @@ func main() {
 		swapXY   = flag.Bool("swapxy", true, "觸控 X/Y 互換（Clara BW 需要）")
 		invX     = flag.Bool("invx", true, "觸控左右反向（Clara BW 需要）")
 		invY     = flag.Bool("invy", false, "觸控上下反向")
-		fbink    = flag.String("fbink", "/usr/local/fbink/bin/fbink", "fbink 執行檔路徑")
+		fbink    = flag.String("fbink", "../bin/fbink", "shared bundled fbink 執行檔路徑")
 		fbArgs   = flag.String("fbink-args", "-W GL16", "額外的 fbink 參數（預設用 GL16 波形，文字較平滑）")
 		pre      = flag.String("pre", "", "獨占觸控、第一次畫圖前執行的 shell 指令")
 		post     = flag.String("post", "", "放開觸控後、結束前執行的 shell 指令")
@@ -157,7 +157,9 @@ func main() {
 	SuperSample = *ssFlag
 	*fontReg = besideExe(*fontReg)
 	*fontBold = besideExe(*fontBold)
+	*fbink = besideExe(*fbink)
 	log.Printf("fonts: %s | %s", *fontReg, *fontBold)
+	log.Printf("fbink: %s", *fbink)
 
 	*dataDir = besideExe(*dataDir)
 	currentMonth, err := time.Parse("2006-01", *monthArg)
@@ -204,6 +206,16 @@ func main() {
 		}
 		log.Println("wrote", out)
 		return
+	}
+
+	if !*noDraw {
+		info, err := os.Stat(*fbink)
+		if err != nil {
+			log.Fatalf("bundled fbink not found at %s: %v", *fbink, err)
+		}
+		if info.Mode()&0o111 == 0 {
+			log.Fatalf("bundled fbink is not executable: %s", *fbink)
+		}
 	}
 
 	dev, err := findTouch(*devPath)

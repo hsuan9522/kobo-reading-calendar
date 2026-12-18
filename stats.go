@@ -81,11 +81,12 @@ func loadIcon(path string) (image.Image, error) {
 }
 
 type readingJSONRecord struct {
-	Date             string
-	Title            string
-	Author           string
-	TotalMinutesRead float64
-	IsFinished       int
+	Date                 string
+	Title                string
+	Author               string
+	TotalMinutesRead     float64
+	TotalBookMinutesRead float64
+	IsFinished           int
 }
 
 // LoadStats loads a YYYY-MM monthly JSON file and builds the data consumed by
@@ -147,7 +148,21 @@ func LoadStats(dataDir, monthKey string) (StatsData, error) {
 		day := date.Day()
 		daily[day-1] += minutes
 		if record.IsFinished == 1 {
-			bookMinutes[title] += minutes
+			cumulativeMinutes := record.TotalBookMinutesRead
+			if cumulativeMinutes <= 0 {
+				cumulativeMinutes = 0
+				for _, cumulativeRecord := range records {
+					cumulativeDate, parseErr := time.Parse("2006-01-02", cumulativeRecord.Date)
+					if parseErr != nil ||
+						cumulativeDate.After(date) ||
+						cumulativeRecord.Title != record.Title ||
+						cumulativeRecord.Author != record.Author {
+						continue
+					}
+					cumulativeMinutes += cumulativeRecord.TotalMinutesRead
+				}
+			}
+			bookMinutes[title] = int(math.Round(cumulativeMinutes))
 		}
 		if calendarByDay[day] == nil {
 			calendarByDay[day] = make(map[string]int)
@@ -368,7 +383,7 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 	// ---- 分隔線 + 本月讀完 ----
 	r.hline(L, R, 316, 1.0, 0)
 	r.text("本月讀完", L, 325, 10.5, true, 0, 0, 0.5)
-	r.text("書名 / 閱讀總時長", R, 325, 8, false, 110, 1, 0.5)
+	r.text("書名 / 閱讀累計時長", R, 325, 8, false, 110, 1, 0.5)
 	const rowH = 17.5
 	columnCapacity := monthlyColumnCapacity(345, footTop, rowH)
 	leftBooks, rightBooks, overflow := monthlyBookColumns(d.Books, columnCapacity)

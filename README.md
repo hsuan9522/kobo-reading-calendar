@@ -68,13 +68,12 @@ Before you run it, I suggest that you backup your device first to avoid any pote
 
 ## Install:
 
-1. Install [KoboStuff](https://www.mobileread.com/forums/showthread.php?t=225030), find KoboStuff in the threads, download and install it.
-2. Install [NickelMenu](https://pgaskin.net/NickelMenu/)
-3. Download `KoboRoot.tgz` from the latest
+1. Install [NickelMenu](https://pgaskin.net/NickelMenu/)
+2. Download `KoboRoot.tgz` from the latest
    [release](https://github.com/hsuan9522/kobo-reading-calendar/releases).
-4. Copy `KoboRoot.tgz` to the `.kobo/` folder on your Kobo, then safely eject
+3. Copy `KoboRoot.tgz` to the `.kobo/` folder on your Kobo, then safely eject
    the device. Kobo will install it and restart automatically.
-5. The same package can be used for both a first install and an upgrade.
+4. The same package can be used for both a first install and an upgrade.
    Existing reading data is preserved.
 
 ```

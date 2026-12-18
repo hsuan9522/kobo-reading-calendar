@@ -10,9 +10,9 @@ import (
 func TestLoadStatsFinishedBooksOnly(t *testing.T) {
 	dataDir := t.TempDir()
 	records := []map[string]any{
-		{"Date": "2024-01-18", "Title": "書名R", "Author": "作者甲", "TotalMinutesRead": 30.0, "IsFinished": 0},
-		{"Date": "2024-01-19", "Title": "書名R", "Author": "作者甲", "TotalMinutesRead": 20.0, "IsFinished": 0},
-		{"Date": "2024-01-20", "Title": "書名R", "Author": "作者甲", "TotalMinutesRead": 15.0, "IsFinished": 1},
+		{"Date": "2024-01-18", "Title": "書名R", "Author": "作者甲", "TotalMinutesRead": 30.0, "TotalBookMinutesRead": 30.0, "IsFinished": 0},
+		{"Date": "2024-01-19", "Title": "書名R", "Author": "作者甲", "TotalMinutesRead": 20.0, "TotalBookMinutesRead": 50.0, "IsFinished": 0},
+		{"Date": "2024-01-20", "Title": "書名R", "Author": "作者甲", "TotalMinutesRead": 15.0, "TotalBookMinutesRead": 65.0, "IsFinished": 1},
 	}
 	data, err := json.Marshal(records)
 	if err != nil {
@@ -32,8 +32,8 @@ func TestLoadStatsFinishedBooksOnly(t *testing.T) {
 	if stats.Books[0].Title != "書名R" {
 		t.Fatalf("finished book title = %q, want 書名R", stats.Books[0].Title)
 	}
-	if stats.Books[0].Minutes != 15 {
-		t.Fatalf("finished book minutes = %d, want 15", stats.Books[0].Minutes)
+	if stats.Books[0].Minutes != 65 {
+		t.Fatalf("finished book minutes = %d, want 65", stats.Books[0].Minutes)
 	}
 }
 

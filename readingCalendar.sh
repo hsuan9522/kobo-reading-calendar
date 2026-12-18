@@ -5,6 +5,7 @@ NICKEL_HS_DIR="/mnt/onboard/.adds/nickel-hs"
 BACKUP_DIR="$NICKEL_HS_DIR/backup"
 CALENDAR_DIR="$NICKEL_HS_DIR/reading-calendar"
 DATA_DIR="$CALENDAR_DIR/data"
+FBINK="$NICKEL_HS_DIR/bin/fbink"
 target_month=$(date +"%Y-%m")
 
 case "${1:-}" in
@@ -39,7 +40,9 @@ echo "=== Reading Calendar started: $(date) ==="
 showFailure() {
 	status=$?
 	if [ "$status" -ne 0 ]; then
-		fbink -qpm -y -2 "Reading Calendar failed. Check logs."
+		if [ -x "$FBINK" ]; then
+			"$FBINK" -qpm -y -2 "Reading Calendar failed. Check logs."
+		fi
 	fi
 }
 trap showFailure EXIT
@@ -52,7 +55,7 @@ rm -f "$CALENDAR_DIR/config.ini" "$CALENDAR_DIR/config.ini.default"
 # Remove the legacy monthly image cache.
 rm -rf "$CALENDAR_DIR/image"
 
-fbink -qpm -y -2 "Checking reading data..."
+"$FBINK" -qpm -y -2 "Checking reading data..."
 "$BACKUP_DIR/sync.sh" analytics
 
 # Upgrade existing monthly JSON files that predate IsFinished.
@@ -75,10 +78,10 @@ for existing_file in "$DATA_DIR"/????-??.json; do
 	: >"$migration_marker"
 done
 
-fbink -qpm -y -2 "Updating reading statistics..."
+"$FBINK" -qpm -y -2 "Updating reading statistics..."
 "$CALENDAR_DIR/calculateReadingStatistics.sh" "$target_month"
 
-fbink -qpm -y -2 "Opening Reading Calendar..."
+"$FBINK" -qpm -y -2 "Opening Reading Calendar..."
 cd "$CALENDAR_DIR"
 ./reading-calendar \
 	-month "$target_month" \

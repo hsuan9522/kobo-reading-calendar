@@ -4,7 +4,7 @@ preview/
 __pycache__/
 *.sqlite-shm
 *.sqlite-wal
-
+out/
 # 1. 忽略 /data 資料夾底下的所有內容
 /data/*
 
@@ -12,3 +12,4 @@ __pycache__/
 !/data/2024-01.json
 !/data/2024-02.json
 !/data/fake.json
+go1*

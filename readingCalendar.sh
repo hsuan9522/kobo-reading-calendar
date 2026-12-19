@@ -5,7 +5,6 @@ NICKEL_HS_DIR="/mnt/onboard/.adds/nickel-hs"
 BACKUP_DIR="$NICKEL_HS_DIR/backup"
 CALENDAR_DIR="$NICKEL_HS_DIR/reading-calendar"
 DATA_DIR="$CALENDAR_DIR/data"
-FBINK="$NICKEL_HS_DIR/bin/fbink"
 target_month=$(date +"%Y-%m")
 
 case "${1:-}" in
@@ -37,15 +36,32 @@ mkdir -p "$LOG_DIR"
 exec >"$LOG_FILE" 2>&1
 echo "=== Reading Calendar started: $(date) ==="
 
-showFailure() {
-	status=$?
-	if [ "$status" -ne 0 ]; then
-		if [ -x "$FBINK" ]; then
-			"$FBINK" -qpm -y -2 "Reading Calendar failed. Check logs."
+export LD_LIBRARY_PATH="$NICKEL_HS_DIR/lib:${LD_LIBRARY_PATH:-}"
+FBINK_NOTIFY="$NICKEL_HS_DIR/bin/fbink-notify"
+FBINK_LIBRARY="$NICKEL_HS_DIR/lib/libfbink.so.0"
+FBINK_UTIL="$NICKEL_HS_DIR/bin/fbink-util"
+SNAPSHOT="/tmp/kobo-reading-calendar-screen.bin"
+export HS_KOBO_BACKUP_SILENT=1
+
+snapshot_taken=0
+screen_restored=0
+
+restoreScreen() {
+	if [ "$snapshot_taken" = "1" ] && [ "$screen_restored" = "0" ] &&
+	   [ -x "$FBINK_UTIL" ]; then
+		if "$FBINK_UTIL" "$FBINK_LIBRARY" restore "$SNAPSHOT"; then
+			screen_restored=1
+		else
+			echo "Failed to restore the pre-calendar screen." >&2
 		fi
 	fi
+	rm -f "$SNAPSHOT"
 }
-trap showFailure EXIT
+
+cleanupOnExit() {
+	restoreScreen
+}
+trap cleanupOnExit EXIT HUP INT TERM
 
 mkdir -p "$DATA_DIR"
 
@@ -55,8 +71,29 @@ rm -f "$CALENDAR_DIR/config.ini" "$CALENDAR_DIR/config.ini.default"
 # Remove the legacy monthly image cache.
 rm -rf "$CALENDAR_DIR/image"
 
-"$FBINK" -qpm -y -2 "Checking reading data..."
+if [ -x "$FBINK_UTIL" ] &&
+   "$FBINK_UTIL" "$FBINK_LIBRARY" snapshot "$SNAPSHOT"; then
+	snapshot_taken=1
+	if [ -x "$FBINK_NOTIFY" ]; then
+		"$FBINK_NOTIFY" "$FBINK_LIBRARY" "Starting..." || true
+	fi
+else
+	echo "Could not snapshot the screen; continuing without a notification." >&2
+fi
+
+calendar_status=0
+set +e
+if [ "$snapshot_taken" = "1" ] && [ -x "$FBINK_NOTIFY" ]; then
+	"$FBINK_NOTIFY" "$FBINK_LIBRARY" "Syncing..." || true
+fi
 "$BACKUP_DIR/sync.sh" analytics
+if [ "$?" -ne 0 ]; then
+	calendar_status=1
+fi
+
+if [ "$snapshot_taken" = "1" ] && [ -x "$FBINK_NOTIFY" ]; then
+	"$FBINK_NOTIFY" "$FBINK_LIBRARY" "Calculating..." || true
+fi
 
 # Upgrade existing monthly JSON files that predate IsFinished.
 JSON_SCHEMA_DIR="$DATA_DIR/.json-schema-v1"
@@ -74,16 +111,32 @@ for existing_file in "$DATA_DIR"/????-??.json; do
 		continue
 	fi
 
-	"$CALENDAR_DIR/calculateReadingStatistics.sh" "$existing_month"
+	if ! "$CALENDAR_DIR/calculateReadingStatistics.sh" "$existing_month"; then
+		calendar_status=1
+	fi
 	: >"$migration_marker"
 done
 
-"$FBINK" -qpm -y -2 "Updating reading statistics..."
-"$CALENDAR_DIR/calculateReadingStatistics.sh" "$target_month"
+if ! "$CALENDAR_DIR/calculateReadingStatistics.sh" "$target_month"; then
+	calendar_status=1
+fi
 
-"$FBINK" -qpm -y -2 "Opening Reading Calendar..."
-cd "$CALENDAR_DIR"
-./reading-calendar \
-	-month "$target_month" \
-	-data "$DATA_DIR" \
-	-log "$LOG_FILE"
+if [ "$calendar_status" -eq 0 ]; then
+	cd "$CALENDAR_DIR"
+	./reading-calendar \
+		-nosnapshot \
+		-month "$target_month" \
+		-data "$DATA_DIR" \
+		-log "$LOG_FILE"
+	calendar_status=$?
+else
+	if [ "$snapshot_taken" = "1" ] &&
+	   [ -x "$FBINK_NOTIFY" ]; then
+		"$FBINK_NOTIFY" "$FBINK_LIBRARY" "Loading failed, please check log." || true
+		sleep 3
+	fi
+	restoreScreen
+fi
+set -e
+
+exit "$calendar_status"

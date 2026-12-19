@@ -994,6 +994,33 @@ func loadFace(path string, px float64) (font.Face, error) {
 	})
 }
 
+// RenderStatusCard draws a full-screen status card for snapshot-based workflows.
+func RenderStatusCard(text string, w, h int, fontPath string) (image.Image, error) {
+	dc := gg.NewContext(w, h)
+	dc.SetRGB(1, 1, 1)
+	dc.Clear()
+
+	scale := float64(w) / 1072
+	margin := 30 * scale
+	cardH := 160 * scale
+	cardY := 30 * scale
+
+	dc.SetRGB(0, 0, 0)
+	dc.DrawRoundedRectangle(margin, cardY, float64(w)-2*margin, cardH, 36*scale)
+	dc.SetLineWidth(8 * scale)
+	dc.Stroke()
+
+	face, err := loadFace(fontPath, 68*scale)
+	if err != nil {
+		return nil, err
+	}
+	dc.SetFontFace(face)
+	dc.SetRGB(0, 0, 0)
+	dc.DrawStringAnchored(text, float64(w)/2, cardY+cardH/2, 0.5, 0.5)
+
+	return dc.Image(), nil
+}
+
 func (r *renderer) font(bold bool, size float64) {
 	if r.err != nil {
 		return

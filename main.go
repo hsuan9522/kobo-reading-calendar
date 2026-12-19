@@ -120,27 +120,27 @@ func besideExe(p string) string {
 
 func main() {
 	var (
-		devPath  = flag.String("dev", "", "觸控裝置路徑，預設自動偵測")
-		screenW  = flag.Int("w", 1072, "螢幕寬度（Clara BW）")
-		screenH  = flag.Int("h", 1448, "螢幕高度（Clara BW）")
-		swapXY   = flag.Bool("swapxy", true, "觸控 X/Y 互換（Clara BW 需要）")
-		invX     = flag.Bool("invx", true, "觸控左右反向（Clara BW 需要）")
-		invY     = flag.Bool("invy", false, "觸控上下反向")
-		fbink    = flag.String("fbink", "../bin/fbink", "shared bundled fbink 執行檔路徑")
-		fbArgs   = flag.String("fbink-args", "-W GL16", "額外的 fbink 參數（預設用 GL16 波形，文字較平滑）")
-		pre      = flag.String("pre", "", "獨占觸控、第一次畫圖前執行的 shell 指令")
-		post     = flag.String("post", "", "放開觸控後、結束前執行的 shell 指令")
-		logPath  = flag.String("log", "", "log 檔路徑（從 NickelMenu 啟動時建議設定）")
-		idle     = flag.Duration("idle", 1*time.Minute, "閒置多久自動離開（每次觸控都會重新計時）")
-		preview  = flag.String("preview", "", "只輸出畫布 PNG 到這個資料夾然後結束（不碰裝置，電腦上可跑）")
-		imgPath  = flag.String("img", "/tmp/kobo-touch-test.png", "暫存圖片路徑")
-		ssFlag   = flag.Int("ss", 2, "超取樣倍數（2 或 3 較平滑；1 = 關閉）")
-		noDraw   = flag.Bool("nodraw", false, "不呼叫 fbink，只看觸控 log")
-		fontReg  = flag.String("font", "fonts/NotoSansTC-Regular.ttf", "一般字型 (.ttf)，相對路徑以執行檔所在資料夾為準")
-		fontBold = flag.String("fontbold", "fonts/NotoSansTC-Bold.ttf", "粗體字型 (.ttf)")
-		page     = flag.Int("page", 1, "預覽起始頁（1 或 2）")
-		dataDir  = flag.String("data", "/mnt/onboard/.adds/nickel-hs/reading-calendar/data", "每月 JSON 資料目錄")
-		monthArg = flag.String("month", time.Now().Format("2006-01"), "要顯示的月份（YYYY-MM）")
+		devPath    = flag.String("dev", "", "觸控裝置路徑，預設自動偵測")
+		screenW    = flag.Int("w", 1072, "螢幕寬度（Clara BW）")
+		screenH    = flag.Int("h", 1448, "螢幕高度（Clara BW）")
+		swapXY     = flag.Bool("swapxy", true, "觸控 X/Y 互換（Clara BW 需要）")
+		invX       = flag.Bool("invx", true, "觸控左右反向（Clara BW 需要）")
+		invY       = flag.Bool("invy", false, "觸控上下反向")
+		fbinkLib   = flag.String("fbink-lib", "../lib/libfbink.so.0", "shared bundled FBInk library")
+		pre        = flag.String("pre", "", "獨占觸控、第一次畫圖前執行的 shell 指令")
+		post       = flag.String("post", "", "放開觸控後、結束前執行的 shell 指令")
+		logPath    = flag.String("log", "", "log 檔路徑（從 NickelMenu 啟動時建議設定）")
+		idle       = flag.Duration("idle", 1*time.Minute, "閒置多久自動離開（每次觸控都會重新計時）")
+		preview    = flag.String("preview", "", "只輸出畫布 PNG 到這個資料夾然後結束（不碰裝置，電腦上可跑）")
+		imgPath    = flag.String("img", "/tmp/kobo-touch-test.png", "暫存圖片路徑")
+		ssFlag     = flag.Int("ss", 2, "超取樣倍數（2 或 3 較平滑；1 = 關閉）")
+		noDraw     = flag.Bool("nodraw", false, "不呼叫 fbink，只看觸控 log")
+		noSnapshot = flag.Bool("nosnapshot", false, "不自行 snapshot／restore 螢幕，由呼叫端管理")
+		fontReg    = flag.String("font", "fonts/NotoSansTC-Regular.ttf", "一般字型 (.ttf)，相對路徑以執行檔所在資料夾為準")
+		fontBold   = flag.String("fontbold", "fonts/NotoSansTC-Bold.ttf", "粗體字型 (.ttf)")
+		page       = flag.Int("page", 1, "預覽起始頁（1 或 2）")
+		dataDir    = flag.String("data", "/mnt/onboard/.adds/nickel-hs/reading-calendar/data", "每月 JSON 資料目錄")
+		monthArg   = flag.String("month", time.Now().Format("2006-01"), "要顯示的月份（YYYY-MM）")
 	)
 	flag.Parse()
 
@@ -157,9 +157,9 @@ func main() {
 	SuperSample = *ssFlag
 	*fontReg = besideExe(*fontReg)
 	*fontBold = besideExe(*fontBold)
-	*fbink = besideExe(*fbink)
+	*fbinkLib = besideExe(*fbinkLib)
 	log.Printf("fonts: %s | %s", *fontReg, *fontBold)
-	log.Printf("fbink: %s", *fbink)
+	log.Printf("fbink library: %s", *fbinkLib)
 
 	*dataDir = besideExe(*dataDir)
 	currentMonth, err := time.Parse("2006-01", *monthArg)
@@ -208,16 +208,6 @@ func main() {
 		return
 	}
 
-	if !*noDraw {
-		info, err := os.Stat(*fbink)
-		if err != nil {
-			log.Fatalf("bundled fbink not found at %s: %v", *fbink, err)
-		}
-		if info.Mode()&0o111 == 0 {
-			log.Fatalf("bundled fbink is not executable: %s", *fbink)
-		}
-	}
-
 	dev, err := findTouch(*devPath)
 	if err != nil {
 		log.Fatal(err)
@@ -226,6 +216,20 @@ func main() {
 		dev.path, dev.name, dev.mt, dev.minX, dev.maxX, dev.minY, dev.maxY)
 
 	m := mapping{w: *screenW, h: *screenH, swapXY: *swapXY, invX: *invX, invY: *invY}
+
+	var fbink *fbinkLibrary
+	var fbinkFD int32
+	var fbinkScreen *fbinkDump
+	if !*noDraw {
+		fbink, err = loadFBInk(*fbinkLib)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fbinkFD, err = fbink.openFramebuffer()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 
 	// 把畫布整張畫到螢幕（x=0, y=0）。
 	draw := func() {
@@ -236,9 +240,11 @@ func main() {
 		if *noDraw {
 			return
 		}
-		args := strings.Fields(*fbArgs)
-		args = append(args, "-g", fmt.Sprintf("file=%s,x=0,y=0", *imgPath))
-		runCmd(*fbink, args...)
+		if fbink != nil {
+			if err := fbink.drawImage(fbinkFD, *imgPath); err != nil {
+				log.Printf("draw image failed: %v", err)
+			}
+		}
 	}
 
 	// 離開時一定要放開觸控。程式即使被殺掉，核心也會自動放開。
@@ -248,16 +254,37 @@ func main() {
 			return
 		}
 		cleaned = true
+		if !*noSnapshot && fbink != nil && fbinkScreen != nil {
+			if err := fbink.restoreScreen(fbinkFD, fbinkScreen); err != nil {
+				log.Printf("restore failed: %v", err)
+			} else {
+				log.Println("screen snapshot restored")
+			}
+			fbink.freeDump(fbinkScreen)
+			fbinkScreen = nil
+		}
+		if fbink != nil {
+			fbink.close(fbinkFD)
+		}
 		if err := dev.grab(false); err != nil {
 			log.Printf("ungrab failed: %v", err)
 		}
 		dev.f.Close()
 		log.Println("touch released")
-		shell(*post) // TODO: 這裡還原 Nickel 的畫面（FBInk restore）
+		shell(*post)
 	}
 	defer cleanup()
 
-	shell(*pre) // TODO: 這裡保存 Nickel 的畫面（FBInk dump）
+	if fbink != nil {
+		fbinkScreen, err = fbink.dumpScreen(fbinkFD)
+		if err != nil {
+			log.Printf("snapshot failed: %v", err)
+			fbinkScreen = nil
+		} else {
+			log.Println("screen snapshot saved")
+		}
+	}
+	shell(*pre)
 	if err := dev.grab(true); err != nil {
 		log.Fatalf("grab failed: %v", err)
 	}
@@ -445,10 +472,17 @@ func runCmd(name string, args ...string) {
 	log.Printf("run: %s %q -> err=%v out=%q", name, args, err, strings.TrimSpace(string(out)))
 }
 
-func shell(cmd string) {
+func runCmdResult(name string, args ...string) error {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	log.Printf("run: %s %q -> err=%v out=%q", name, args, err, strings.TrimSpace(string(out)))
+	return err
+}
+
+func shell(cmd string) error {
 	if strings.TrimSpace(cmd) != "" {
-		runCmd("sh", "-c", cmd)
+		return runCmdResult("sh", "-c", cmd)
 	}
+	return nil
 }
 
 // =====================================================================

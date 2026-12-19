@@ -118,6 +118,45 @@ func besideExe(p string) string {
 // 第 2 區：主流程
 // =====================================================================
 
+func flagWasSet(name string) bool {
+	prefix := "-" + name
+	doublePrefix := "--" + name
+	for _, arg := range os.Args[1:] {
+		if arg == prefix || arg == doublePrefix ||
+			strings.HasPrefix(arg, prefix+"=") ||
+			strings.HasPrefix(arg, doublePrefix+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+type deviceSize struct {
+	name string
+	w, h int
+}
+
+var deviceSizes = []deviceSize{
+	{name: "nia", w: 758, h: 1024},
+	{name: "clara", w: 1072, h: 1448},
+	{name: "libra", w: 1264, h: 1680},
+	{name: "forma", w: 1440, h: 1920},
+	{name: "sage", w: 1440, h: 1920},
+	{name: "elipsa", w: 1404, h: 1872},
+}
+
+func devicePreviewSizes(name string) ([]deviceSize, error) {
+	if name == "all" {
+		return deviceSizes, nil
+	}
+	for _, device := range deviceSizes {
+		if device.name == name {
+			return []deviceSize{device}, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown device %q (supported: nia, clara, libra, forma, sage, elipsa, all)", name)
+}
+
 func main() {
 	var (
 		devPath    = flag.String("dev", "", "觸控裝置路徑，預設自動偵測")
@@ -130,7 +169,7 @@ func main() {
 		pre        = flag.String("pre", "", "獨占觸控、第一次畫圖前執行的 shell 指令")
 		post       = flag.String("post", "", "放開觸控後、結束前執行的 shell 指令")
 		logPath    = flag.String("log", "", "log 檔路徑（從 NickelMenu 啟動時建議設定）")
-		preview    = flag.String("preview", "", "只輸出畫布 PNG 到這個資料夾然後結束（不碰裝置，電腦上可跑）")
+		preview    = flag.Bool("p", false, "本地預覽模式，輸出到 out/")
 		imgPath    = flag.String("img", "/tmp/kobo-touch-test.png", "暫存圖片路徑")
 		ssFlag     = flag.Int("ss", 2, "超取樣倍數（2 或 3 較平滑；1 = 關閉）")
 		noDraw     = flag.Bool("nodraw", false, "不呼叫 fbink，只看觸控 log")
@@ -138,10 +177,15 @@ func main() {
 		fontReg    = flag.String("font", "fonts/NotoSansTC-Regular.ttf", "一般字型 (.ttf)，相對路徑以執行檔所在資料夾為準")
 		fontBold   = flag.String("fontbold", "fonts/NotoSansTC-Bold.ttf", "粗體字型 (.ttf)")
 		page       = flag.Int("page", 1, "預覽起始頁（1 或 2）")
-		dataDir    = flag.String("data", "/mnt/onboard/.adds/nickel-hs/reading-calendar/data", "每月 JSON 資料目錄")
-		monthArg   = flag.String("month", time.Now().Format("2006-01"), "要顯示的月份（YYYY-MM）")
+		monthArg   = flag.String("m", time.Now().Format("2006-01"), "月份（YYYY-MM）")
+		device     = flag.String("d", "clara", "裝置代號：nia, clara, libra, forma, sage, elipsa, all")
 	)
 	flag.Parse()
+
+	dataDir := "/mnt/onboard/.adds/nickel-hs/reading-calendar/data"
+	if *preview {
+		dataDir = "data"
+	}
 
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
 	if *logPath != "" {
@@ -160,7 +204,7 @@ func main() {
 	log.Printf("fonts: %s | %s", *fontReg, *fontBold)
 	log.Printf("fbink library: %s", *fbinkLib)
 
-	*dataDir = besideExe(*dataDir)
+	dataDir = besideExe(dataDir)
 	currentMonth, err := time.Parse("2006-01", *monthArg)
 	if err != nil {
 		log.Fatalf("invalid month %q: %v", *monthArg, err)
@@ -169,18 +213,57 @@ func main() {
 	now := time.Now()
 	latestMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
 	currentMonth = clampMonth(currentMonth, earliestMonth, latestMonth)
-	data, err := LoadStats(*dataDir, currentMonth.Format("2006-01"))
+	data, err := LoadStats(dataDir, currentMonth.Format("2006-01"))
 	if err != nil {
 		log.Fatal(err)
 	}
 	if *page == 2 {
 		data.Page = 2
 	}
+	selectedDevices, deviceErr := devicePreviewSizes(*device)
+	if deviceErr != nil {
+		log.Fatal(deviceErr)
+	}
+	if *preview || flagWasSet("d") {
+		*screenW = selectedDevices[0].w
+		*screenH = selectedDevices[0].h
+	}
 
 	var (
 		img  *image.Gray
 		hits map[string]rect
 	)
+	var fbink *fbinkLibrary
+	var fbinkFD int32
+	var fbinkScreen *fbinkDump
+
+	// Real-device mode: ask FBInk for its effective framebuffer dimensions.
+	// Keep -w/-h as explicit preview and testing overrides.
+	if !*preview && !*noDraw {
+		var err error
+		fbink, err = loadFBInk(*fbinkLib)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fbinkFD, err = fbink.openFramebuffer()
+		if err != nil {
+			log.Fatal(err)
+		}
+		width, height, err := fbink.getScreenSize()
+		if err != nil {
+			log.Printf("FBInk screen-size detection failed: %v; using %dx%d",
+				err, *screenW, *screenH)
+		} else {
+			if !flagWasSet("w") && !flagWasSet("d") {
+				*screenW = width
+			}
+			if !flagWasSet("h") && !flagWasSet("d") {
+				*screenH = height
+			}
+			log.Printf("screen size: %dx%d", *screenW, *screenH)
+		}
+	}
+
 	// rerender 重新產生畫布（資料或頁碼變了就呼叫）。
 	rerender := func() error {
 		im, h, err := RenderStats(data, *screenW, *screenH, *fontReg, *fontBold)
@@ -195,15 +278,25 @@ func main() {
 	}
 
 	// 預覽模式：只輸出 PNG，不需要 Kobo
-	if *preview != "" {
-		if err := os.MkdirAll(*preview, 0o755); err != nil {
-			log.Fatal(err)
+	if *preview {
+		for _, previewDevice := range selectedDevices {
+			*screenW = previewDevice.w
+			*screenH = previewDevice.h
+			previewImage, _, err := RenderStats(data, *screenW, *screenH, *fontReg, *fontBold)
+			if err != nil {
+				log.Fatal(err)
+			}
+
+			outDir := "out"
+			if err := os.MkdirAll(outDir, 0o755); err != nil {
+				log.Fatal(err)
+			}
+			out := filepath.Join(outDir, fmt.Sprintf("%s-page%d.png", previewDevice.name, data.Page))
+			if err := writePNG(out, previewImage); err != nil {
+				log.Fatal(err)
+			}
+			log.Println("wrote", out)
 		}
-		out := filepath.Join(*preview, fmt.Sprintf("page%d.png", data.Page))
-		if err := writePNG(out, img); err != nil {
-			log.Fatal(err)
-		}
-		log.Println("wrote", out)
 		return
 	}
 
@@ -213,23 +306,12 @@ func main() {
 	}
 	log.Printf("touch device %s (%q) mt=%v X[%d..%d] Y[%d..%d]",
 		dev.path, dev.name, dev.mt, dev.minX, dev.maxX, dev.minY, dev.maxY)
+	log.Printf("touch mapping: screen=%dx%d swapXY=%t invX=%t invY=%t",
+		*screenW, *screenH, *swapXY, *invX, *invY)
 
 	m := mapping{w: *screenW, h: *screenH, swapXY: *swapXY, invX: *invX, invY: *invY}
 
-	var fbink *fbinkLibrary
-	var fbinkFD int32
-	var fbinkScreen *fbinkDump
 	fullRefreshPending := true
-	if !*noDraw {
-		fbink, err = loadFBInk(*fbinkLib)
-		if err != nil {
-			log.Fatal(err)
-		}
-		fbinkFD, err = fbink.openFramebuffer()
-		if err != nil {
-			log.Fatal(err)
-		}
-	}
 
 	// 把畫布整張畫到螢幕（x=0, y=0）。
 	draw := func() {
@@ -386,7 +468,7 @@ loop:
 					draw()
 				}
 				currentMonth = targetMonth
-				nextData, err := LoadStats(*dataDir, currentMonth.Format("2006-01"))
+				nextData, err := LoadStats(dataDir, currentMonth.Format("2006-01"))
 				if err != nil {
 					log.Printf("load month %s failed: %v", currentMonth.Format("2006-01"), err)
 					continue
@@ -427,7 +509,7 @@ loop:
 				}
 				currentPage := data.Page
 				monthKey := currentMonth.Format("2006-01")
-				nextData, err := LoadStats(*dataDir, monthKey)
+				nextData, err := LoadStats(dataDir, monthKey)
 				if err != nil {
 					log.Printf("load month %s failed: %v", monthKey, err)
 					if name == "month_prev" {

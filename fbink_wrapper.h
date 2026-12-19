@@ -4,6 +4,7 @@
 typedef struct krc_fbink_session krc_fbink_session;
 
 krc_fbink_session* krc_fbink_open(const char* path);
+int krc_fbink_get_screen_size(krc_fbink_session* session, unsigned int* width, unsigned int* height);
 int krc_fbink_dump(krc_fbink_session* session);
 int krc_fbink_restore(krc_fbink_session* session);
 int krc_fbink_free_dump(krc_fbink_session* session);

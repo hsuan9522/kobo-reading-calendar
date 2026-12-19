@@ -18,10 +18,24 @@ onward have been verified on a **Clara BW** only; releases up to and including
 [v2.3](https://github.com/hsuan9522/kobo-reading-calendar/releases/tag/v2.3)
 were verified on a **Nia** only. Other models may work, but have not yet been
 tested on a physical device.
+
+The default touch mapping is the Clara BW configuration:
+`swapXY=true`, `invX=true`, and `invY=false`. Screen resolution is detected
+through FBInk at runtime, but touch axis swapping and mirroring are not yet
+auto-detected. Installing on another Kobo model may therefore require
+`-swapxy`, `-invx`, or `-invy` adjustments and physical-device verification.
+The runtime log records the detected screen size, touch range, and active
+touch-mapping flags to help diagnose these differences.
 Before you run it, I suggest that you backup your device first to avoid any potential crashes. Additionally, this function is not real-time. You may need to wait for a few minutes for it to execute, or execute it twice or more after closing the book. It also may not run quickly, so please be patient.
 
-![example](https://raw.githubusercontent.com/hsuan9522/kobo-reading-calendar/master/image/preview.png)
-![real on kobo](https://github.com/hsuan9522/kobo-reading-calendar/blob/master/image/real.jpg)
+### Preview & Live Demo
+<p align="center">
+  <img src="https://raw.githubusercontent.com/hsuan9522/kobo-reading-calendar/master/preview/page1.png" width="32%" alt="" />
+  <img src="https://raw.githubusercontent.com/hsuan9522/kobo-reading-calendar/master/preview/page2.png" width="32%" alt="" />
+  <img src="https://raw.githubusercontent.com/hsuan9522/kobo-reading-calendar/master/preview/real.jpg" width="32%" alt="" />
+</p>
+
+
 
 ## Folder structure
 
@@ -113,22 +127,17 @@ license text.
 
 ## Testing
 
-Generate a preview for a supported Kobo model without FBInk or a connected
-device:
-
-Test commands:
+Generate a preview without FBInk or a connected device:
 
 ```sh
-go run . -preview preview -data data -month 2024-02 -w 758 -h 1024
+go run . -p -m 2024-02 -d nia
 ```
 
-or
+`-p` enables local preview mode and writes images to `out/`. `-m` sets the
+month, and `-d` selects the device resolution. Local previews read existing
+`data/YYYY-MM.json` files only.
 
-```sh
-go run . -preview preview -data data -month 2024-02 -w 1264 -h 1680
-```
-
-Supported model names:
+Supported `-d` values:
 
 | Model           | Resolution  |
 | --------------- | ----------- |
@@ -139,17 +148,14 @@ Supported model names:
 | `elipsa`        | 1404 × 1872 |
 | `all`           | all models  |
 
-The generated images are written to `preview/`.
+The generated images are written to `out/`. With `-d all`, each model is
+written to `out/`.
 
 The complete local shell workflow can also be tested without FBInk or a Kobo:
 
 ```sh
 ./readingCalendar.sh --dev
 ```
-
-Local mode reads the repository's `HsKobo.sqlite`, uses the computer's
-`sqlite3`, and writes preview images to `preview/`. It does not run the backup
-sync or call FBInk.
 
 ## TODO:
 

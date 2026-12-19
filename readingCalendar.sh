@@ -24,9 +24,8 @@ if [ "$dev_mode" = true ]; then
 	CALENDAR_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 	DATA_DIR="$CALENDAR_DIR/data"
 
-	"$CALENDAR_DIR/calculateReadingStatistics.sh" "$target_month" --dev
 	cd "$CALENDAR_DIR"
-	go run . -preview preview -data "$DATA_DIR" -month "$target_month"
+	go run . -p -m "$target_month" -d clara
 	exit 0
 fi
 
@@ -125,8 +124,7 @@ if [ "$calendar_status" -eq 0 ]; then
 	cd "$CALENDAR_DIR"
 	./reading-calendar \
 		-nosnapshot \
-		-month "$target_month" \
-		-data "$DATA_DIR" \
+		-m "$target_month" \
 		-log "$LOG_FILE"
 	calendar_status=$?
 else

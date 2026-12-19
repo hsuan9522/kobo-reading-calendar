@@ -457,7 +457,7 @@ def main():
                 date = datetime.now().replace(day=1)
 
             dayMonth = date.strftime('%Y-%m')
-            os.makedirs('./preview', exist_ok=True)
+            os.makedirs('./out', exist_ok=True)
             models = MODEL_SCREENS if preview_model == 'all' else {preview_model: MODEL_SCREENS[preview_model]}
 
             for model, (width, height) in models.items():
@@ -469,7 +469,7 @@ def main():
                 font_palette = [item.strip() for item in config['Color']['event_tx'].split(',')]
                 configure_layout()
 
-                image_name = f'./preview/{model}-{dayMonth}.png'
+                image_name = f'./out/{model}-{dayMonth}.png'
                 draw_calendar(events_data, date)
                 draw_detail(events_data, date)
                 image.save(image_name)

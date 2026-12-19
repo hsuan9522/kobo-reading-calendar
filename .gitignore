@@ -1,6 +1,5 @@
 .DS_Store
 dist/
-preview/
 __pycache__/
 *.sqlite-shm
 *.sqlite-wal

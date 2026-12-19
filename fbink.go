@@ -35,6 +35,15 @@ func (l *fbinkLibrary) openFramebuffer() (int32, error) {
 	return 0, nil
 }
 
+func (l *fbinkLibrary) getScreenSize() (int, int, error) {
+	var width, height C.uint
+	if rv := C.krc_fbink_get_screen_size(l.session, &width, &height); rv != 0 {
+		return 0, 0, fmt.Errorf("get FBInk screen size failed")
+	}
+	runtime.KeepAlive(l.session)
+	return int(width), int(height), nil
+}
+
 func (l *fbinkLibrary) dumpScreen(fbfd int32) (*fbinkDump, error) {
 	if rv := C.krc_fbink_dump(l.session); rv != 0 {
 		return nil, fmt.Errorf("fbink_dump failed: %d", rv)

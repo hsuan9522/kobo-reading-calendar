@@ -2,6 +2,7 @@
 
 #include <dlfcn.h>
 #include <stdlib.h>
+#include <string.h>
 #include <fbink.h>
 
 typedef int (*fbink_open_fn)(void);
@@ -12,6 +13,7 @@ typedef int (*fbink_restore_fn)(int, const FBInkConfig*, const FBInkDump*);
 typedef int (*fbink_free_dump_fn)(FBInkDump*);
 typedef int (*fbink_wait_fn)(int, uint32_t);
 typedef int (*fbink_print_image_fn)(int, const char*, short int, short int, const FBInkConfig*);
+typedef void (*fbink_get_state_fn)(const FBInkConfig*, FBInkState*);
 
 struct krc_fbink_session {
 	void* handle;
@@ -24,6 +26,7 @@ struct krc_fbink_session {
 	fbink_free_dump_fn free_dump;
 	fbink_wait_fn wait;
 	fbink_print_image_fn print_image;
+	fbink_get_state_fn get_state;
 };
 
 krc_fbink_session* krc_fbink_open(const char* path)
@@ -47,10 +50,11 @@ krc_fbink_session* krc_fbink_open(const char* path)
 	session->free_dump = (fbink_free_dump_fn)dlsym(session->handle, "fbink_free_dump_data");
 	session->wait = (fbink_wait_fn)dlsym(session->handle, "fbink_wait_for_complete");
 	session->print_image = (fbink_print_image_fn)dlsym(session->handle, "fbink_print_image");
+	session->get_state = (fbink_get_state_fn)dlsym(session->handle, "fbink_get_state");
 
 	if (open == NULL || init == NULL || session->close == NULL || session->dump_fn == NULL ||
 	    session->restore == NULL || session->free_dump == NULL || session->wait == NULL ||
-	    session->print_image == NULL) {
+	    session->print_image == NULL || session->get_state == NULL) {
 		dlclose(session->handle);
 		free(session);
 		return NULL;
@@ -68,6 +72,22 @@ krc_fbink_session* krc_fbink_open(const char* path)
 	}
 
 	return session;
+}
+
+int krc_fbink_get_screen_size(krc_fbink_session* session, unsigned int* width, unsigned int* height)
+{
+	if (session == NULL || width == NULL || height == NULL) {
+		return -1;
+	}
+	FBInkState state;
+	memset(&state, 0, sizeof(state));
+	session->get_state(&session->config, &state);
+	if (state.screen_width == 0 || state.screen_height == 0) {
+		return -1;
+	}
+	*width = state.screen_width;
+	*height = state.screen_height;
+	return 0;
 }
 
 int krc_fbink_dump(krc_fbink_session* session)

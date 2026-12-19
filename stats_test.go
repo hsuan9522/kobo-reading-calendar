@@ -7,6 +7,39 @@ import (
 	"testing"
 )
 
+func TestDevicePreviewSizes(t *testing.T) {
+	tests := map[string][2]int{
+		"nia":    {758, 1024},
+		"clara":  {1072, 1448},
+		"libra":  {1264, 1680},
+		"forma":  {1440, 1920},
+		"sage":   {1440, 1920},
+		"elipsa": {1404, 1872},
+	}
+
+	for name, want := range tests {
+		devices, err := devicePreviewSizes(name)
+		if err != nil {
+			t.Fatalf("devicePreviewSizes(%q): %v", name, err)
+		}
+		if len(devices) != 1 {
+			t.Fatalf("devicePreviewSizes(%q) returned %d devices", name, len(devices))
+		}
+		if devices[0].w != want[0] || devices[0].h != want[1] {
+			t.Fatalf("devicePreviewSizes(%q) = %dx%d, want %dx%d",
+				name, devices[0].w, devices[0].h, want[0], want[1])
+		}
+	}
+
+	devices, err := devicePreviewSizes("all")
+	if err != nil {
+		t.Fatalf("devicePreviewSizes(all): %v", err)
+	}
+	if len(devices) != 6 {
+		t.Fatalf("devicePreviewSizes(all) returned %d devices, want 6", len(devices))
+	}
+}
+
 func TestLoadStatsFinishedBooksOnly(t *testing.T) {
 	dataDir := t.TempDir()
 	records := []map[string]any{

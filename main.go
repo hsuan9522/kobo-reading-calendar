@@ -410,6 +410,9 @@ func runCalendar() int {
 		return 1
 	}
 	log.Println("touch grabbed")
+	loadNudge()
+	lastTouchNs.Store(time.Now().UnixNano())
+	go keepAlive(dev.f)
 
 	// 另開 goroutine 讀事件，主迴圈才能同時等逾時與訊號。
 	events := make(chan inputEvent, 64)
@@ -420,6 +423,9 @@ func runCalendar() int {
 				log.Printf("event reader stopped: %v", err)
 				close(events)
 				return
+			}
+			if !acceptTouch() {
+				continue
 			}
 			events <- ev
 		}
@@ -531,6 +537,7 @@ loop:
 			break loop
 		case <-idleC:
 			log.Println("idle timeout; exiting")
+			nudge(dev.f, false)
 			break loop
 		case ev, ok := <-events:
 			if !ok {
@@ -763,11 +770,12 @@ type touchDev struct {
 
 // probe 判斷這個 event 裝置是不是觸控螢幕。
 func probe(path string) *touchDev {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return nil
 	}
-	fail := func() *touchDev { syscall.Close(fd); return nil }
+	fd := int(f.Fd())
+	fail := func() *touchDev { f.Close(); return nil }
 
 	name := make([]byte, 256)
 	_ = ioctlPtr(fd, eviocgname(256), unsafe.Pointer(&name[0]))
@@ -781,7 +789,7 @@ func probe(path string) *touchDev {
 		return fail()
 	}
 
-	d := &touchDev{path: path, name: cstr(name), fd: fd}
+	d := &touchDev{path: path, name: cstr(name), fd: fd, f: f}
 	ax, ay := uintptr(absX), uintptr(absY)
 	if hasBit(absbits, absMTPosX) && hasBit(absbits, absMTPosY) {
 		d.mt = true
@@ -801,7 +809,6 @@ func probe(path string) *touchDev {
 		return fail()
 	}
 	d.minX, d.maxX, d.minY, d.maxY = ix.Min, ix.Max, iy.Min, iy.Max
-	d.f = os.NewFile(uintptr(fd), path)
 	return d
 }
 

@@ -96,7 +96,7 @@ cp -R "$PROJECT_DIR/assets" "$CALENDAR_DIR/"
 CGO_ENABLED=1 GOOS=linux GOARCH=arm GOARM=7 CC="$CC" \
     CGO_CFLAGS="-I$BACKUP_SOURCE/vendor/include" \
     CGO_LDFLAGS="-ldl" \
-    go build -trimpath -ldflags="-s -w" -o "$CALENDAR_DIR/reading-calendar" "$PROJECT_DIR"
+    go build -mod=mod -trimpath -ldflags="-s -w" -o "$CALENDAR_DIR/reading-calendar" "$PROJECT_DIR"
 "$CC" -I"$BACKUP_SOURCE/vendor/include" -DFBINK_SHAREDLIB \
     -o "$NICKEL_HS_DIR/bin/fbink-notify" "$BACKUP_SOURCE/src/fbinkNotify.c" -ldl
 "$CC" -I"$BACKUP_SOURCE/vendor/include" -DFBINK_SHAREDLIB \

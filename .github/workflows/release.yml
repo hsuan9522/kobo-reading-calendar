@@ -40,10 +40,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             autoconf automake bison flex gawk gperf help2man libncurses-dev \
-            libtool-bin rsync texinfo
+            libtool-bin rsync texinfo util-linux
 
-          cd vendor/koxtoolchain
-          ./gen-tc.sh kobo
+          if ! id ctng >/dev/null 2>&1; then
+            useradd --create-home --shell /bin/bash ctng
+          fi
+          chown -R ctng:ctng vendor/koxtoolchain
+
+          runuser -u ctng -- env HOME=/home/ctng CI=1 \
+            bash -lc 'cd "$GITHUB_WORKSPACE/vendor/koxtoolchain" && ./gen-tc.sh kobo'
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -108,6 +113,7 @@ jobs:
           PACKAGE_VERSION: ${{ steps.calendar.outputs.tag }}
           BACKUP_VERSION: ${{ steps.backup.outputs.tag }}
           KOBO_CC: arm-kobo-linux-gnueabihf-gcc
+          HOME: /home/ctng
         run: |
           source vendor/koxtoolchain/refs/x-compile.sh kobo env bare
           ./build.sh

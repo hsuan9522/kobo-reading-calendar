@@ -51,22 +51,6 @@ var (
 	grey  = color.Gray{190}
 )
 
-func fillRect(img *image.Gray, r rect, c color.Gray) {
-	b := img.Bounds()
-	for y := max(r.y0, b.Min.Y); y < min(r.y1, b.Max.Y); y++ {
-		for x := max(r.x0, b.Min.X); x < min(r.x1, b.Max.X); x++ {
-			img.SetGray(x, y, c)
-		}
-	}
-}
-
-func abs(a int) int {
-	if a < 0 {
-		return -a
-	}
-	return a
-}
-
 func clampMonth(month, earliest, latest time.Time) time.Time {
 	if month.Before(earliest) {
 		return earliest
@@ -75,16 +59,6 @@ func clampMonth(month, earliest, latest time.Time) time.Time {
 		return latest
 	}
 	return month
-}
-
-// thickLine 用方形筆刷畫粗線，r 是筆刷半徑。
-func thickLine(img *image.Gray, x0, y0, x1, y1, r int, c color.Gray) {
-	steps := max(abs(x1-x0), abs(y1-y0))
-	for i := 0; i <= steps; i++ {
-		x := x0 + (x1-x0)*i/max(steps, 1)
-		y := y0 + (y1-y0)*i/max(steps, 1)
-		fillRect(img, rect{x - r, y - r, x + r + 1, y + r + 1}, c)
-	}
 }
 
 func writePNG(path string, img image.Image) error {
@@ -540,12 +514,6 @@ loop:
 // 第 3 區：外部指令
 // =====================================================================
 
-// runCmd 執行外部程式，並把指令與輸出都記進 log，方便除錯。
-func runCmd(name string, args ...string) {
-	out, err := exec.Command(name, args...).CombinedOutput()
-	log.Printf("run: %s %q -> err=%v out=%q", name, args, err, strings.TrimSpace(string(out)))
-}
-
 func runCmdResult(name string, args ...string) error {
 	out, err := exec.Command(name, args...).CombinedOutput()
 	log.Printf("run: %s %q -> err=%v out=%q", name, args, err, strings.TrimSpace(string(out)))
@@ -564,7 +532,6 @@ func shell(cmd string) error {
 // =====================================================================
 
 const (
-	evSyn = 0x00
 	evKey = 0x01
 	evAbs = 0x03
 

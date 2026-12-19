@@ -67,6 +67,11 @@ mkdir -p "$DATA_DIR"
 # Remove files left behind by older Python packages.
 rm -f "$CALENDAR_DIR/readingCalendar.py"
 rm -f "$CALENDAR_DIR/config.ini" "$CALENDAR_DIR/config.ini.default"
+rm -f "$CALENDAR_DIR/requirements-preview.txt"
+rm -f "$CALENDAR_DIR/_fbink.py" "$CALENDAR_DIR/_fbink.so"
+find "$CALENDAR_DIR" -type f -name '_fbink*.so' -delete
+find "$CALENDAR_DIR" -type f -name '*.pyc' -delete
+find "$CALENDAR_DIR" -type d -name '__pycache__' -empty -delete
 # Remove the legacy monthly image cache.
 rm -rf "$CALENDAR_DIR/image"
 

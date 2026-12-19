@@ -42,7 +42,6 @@ Before you run it, I suggest that you backup your device first to avoid any pote
 ```
 ├── data // Save the exported data.
 │   ├── YYYY-MM.json // monthly data
-│   ├── fake.json // mock data
 │
 ├── fonts // bundled font and its license
 │   ├── NotoSansTC-Regular.ttf

@@ -1,6 +1,6 @@
 # kobo-reading-calendar
 
-[Chinese Briefing](https://medium.com/@hsuan9522/kobo-reading-calendar-a49f3379935b)
+[中文說明檔](https://kobo.cjhsuan.com/tools/koboCalendar)
 
 Reading Calendar displays monthly reading statistics and a reading calendar on
 Kobo. Version 5 uses a Go application to render the pages, with FBInk displaying

@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - "**.md"        # 忽略所有 Markdown 文件（包含 README.md）
+      - ".gitignore"
+      - "preview/**"   # 忽略 preview 資料夾底下的所有內容
+      - "data/**"
     tags:
       - "v*"
 

@@ -171,10 +171,9 @@ and runtime logs.
 
 ## Fonts
 
-The bundled font is
-[Noto Sans CJK Traditional Chinese](https://github.com/notofonts/noto-cjk),
+The bundled font is Noto Sans TC,
 licensed under the SIL Open Font License 1.1. See `fonts/OFL.txt` for the full
-license text.
+license text
 
 ---
 

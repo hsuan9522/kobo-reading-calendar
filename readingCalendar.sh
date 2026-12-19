@@ -5,42 +5,9 @@ NICKEL_HS_DIR="/mnt/onboard/.adds/nickel-hs"
 BACKUP_DIR="$NICKEL_HS_DIR/backup"
 CALENDAR_DIR="$NICKEL_HS_DIR/reading-calendar"
 DATA_DIR="$CALENDAR_DIR/data"
-IMAGE_DIR="$CALENDAR_DIR/image"
-FINALIZED_DIR="$DATA_DIR/.finalized"
-
-previousMonth() {
-	current_month=$(date +"%Y-%m")
-	year=${current_month%-*}
-	month=${current_month#*-}
-	month=${month#0}
-	month=$((month - 1))
-
-	if [ "$month" -eq 0 ]; then
-		month=12
-		year=$((year - 1))
-	fi
-
-	printf "%04d-%02d" "$year" "$month"
-}
+target_month=$(date +"%Y-%m")
 
 case "${1:-}" in
---current)
-	target_month=$(date +"%Y-%m")
-	python_argument=""
-	finalize_previous=false
-	;;
---previous)
-	target_month=$(previousMonth)
-	python_argument="-prev"
-	finalize_previous=true
-	;;
-*)
-	echo "Usage: $0 {--current|--previous} [--dev [model]]" >&2
-	exit 2
-	;;
-esac
-
-case "${2:-}" in
 "")
 	dev_mode=false
 	;;
@@ -48,101 +15,188 @@ case "${2:-}" in
 	dev_mode=true
 	;;
 *)
-	echo "Usage: $0 {--current|--previous} [--dev [model]]" >&2
+	echo "Usage: $0 [--dev]" >&2
 	exit 2
 	;;
 esac
 
 if [ "$dev_mode" = true ]; then
 	CALENDAR_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-	model=${3:-nia}
+	DATA_DIR="$CALENDAR_DIR/data"
 
-	"$CALENDAR_DIR/calculateReadingStatistics.sh" "$target_month" --dev
 	cd "$CALENDAR_DIR"
-	python readingCalendar.py \
-		--model "$model" \
-		--data "$CALENDAR_DIR/data/$target_month.json" \
-		--month "$target_month"
+	go run . -p -m "$target_month" -d clara
 	exit 0
-fi
-
-if [ -n "${3:-}" ]; then
-	echo "A preview model can only be used with --dev." >&2
-	exit 2
 fi
 
 LOG_DIR="$NICKEL_HS_DIR/logs"
 LOG_FILE="$LOG_DIR/reading-calendar.log"
 mkdir -p "$LOG_DIR"
-exec >"$LOG_FILE" 2>&1
+exec >>"$LOG_FILE" 2>&1
 echo "=== Reading Calendar started: $(date) ==="
 
-showFailure() {
-	status=$?
-	if [ "$status" -ne 0 ]; then
-		fbink -qpm -y -2 "Reading Calendar failed. Check logs."
+export LD_LIBRARY_PATH="$NICKEL_HS_DIR/lib:${LD_LIBRARY_PATH:-}"
+FBINK_NOTIFY="$NICKEL_HS_DIR/bin/fbink-notify"
+FBINK_LIBRARY="$NICKEL_HS_DIR/lib/libfbink.so.0"
+FBINK_UTIL="$NICKEL_HS_DIR/bin/fbink-util"
+SNAPSHOT="/tmp/kobo-reading-calendar-screen.bin"
+LOCK_DIR="/tmp/kobo-reading-calendar.lock"
+export HS_KOBO_BACKUP_SILENT=1
+
+snapshot_taken=0
+screen_restored=0
+calendar_pid=
+
+acquireLock() {
+	if mkdir "$LOCK_DIR" 2>/dev/null; then
+		echo "$$" >"$LOCK_DIR/pid"
+		return 0
+	fi
+
+	old_pid=""
+	if [ -f "$LOCK_DIR/pid" ]; then
+		old_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+	fi
+	if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+		echo "Reading Calendar is already running (PID $old_pid)." >&2
+		return 1
+	fi
+
+	rmdir "$LOCK_DIR" 2>/dev/null || true
+	if mkdir "$LOCK_DIR" 2>/dev/null; then
+		echo "$$" >"$LOCK_DIR/pid"
+		return 0
+	fi
+	echo "Could not acquire Reading Calendar lock." >&2
+	return 1
+}
+
+releaseLock() {
+	if [ -f "$LOCK_DIR/pid" ]; then
+		lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+		if [ "$lock_pid" = "$$" ]; then
+			rm -f "$LOCK_DIR/pid"
+			rmdir "$LOCK_DIR" 2>/dev/null || true
+		fi
 	fi
 }
-trap showFailure EXIT
 
-mkdir -p "$DATA_DIR" "$IMAGE_DIR" "$FINALIZED_DIR"
-if [ ! -f "$CALENDAR_DIR/config.ini" ]; then
-	cp "$CALENDAR_DIR/config.ini.default" "$CALENDAR_DIR/config.ini"
+if ! acquireLock; then
+	exit 1
 fi
 
-fbink -qpm -y -2 "Start Generating..."
-fbink -qpm -y -2 "Checking reading data..."
+restoreScreen() {
+	if [ "$snapshot_taken" = "1" ] && [ "$screen_restored" = "0" ] &&
+	   [ -x "$FBINK_UTIL" ]; then
+		if "$FBINK_UTIL" "$FBINK_LIBRARY" restore "$SNAPSHOT"; then
+			screen_restored=1
+		else
+			echo "Failed to restore the pre-calendar screen." >&2
+		fi
+	fi
+	rm -f "$SNAPSHOT"
+}
+
+cleanupOnExit() {
+	if [ -n "$calendar_pid" ] && kill -0 "$calendar_pid" 2>/dev/null; then
+		kill -TERM "$calendar_pid" 2>/dev/null || true
+		wait "$calendar_pid" 2>/dev/null || true
+	fi
+	restoreScreen
+	releaseLock
+}
+trap cleanupOnExit EXIT
+trap 'snapshot_taken=0; exit 129' HUP
+trap 'snapshot_taken=0; exit 130' INT
+trap 'snapshot_taken=0; exit 143' TERM
+
+mkdir -p "$DATA_DIR"
+
+# Remove files left behind by older Python packages.
+rm -f "$CALENDAR_DIR/readingCalendar.py"
+rm -f "$CALENDAR_DIR/config.ini" "$CALENDAR_DIR/config.ini.default"
+rm -f "$CALENDAR_DIR/requirements-preview.txt"
+rm -f "$CALENDAR_DIR/_fbink.py" "$CALENDAR_DIR/_fbink.so"
+find "$CALENDAR_DIR" -type f -name '_fbink*.so' -delete
+find "$CALENDAR_DIR" -type f -name '*.pyc' -delete
+find "$CALENDAR_DIR" -type d -name '__pycache__' -exec rmdir '{}' ';' 2>/dev/null || true
+# Remove the legacy monthly image cache.
+rm -rf "$CALENDAR_DIR/image"
+
+if [ -x "$FBINK_UTIL" ] &&
+   "$FBINK_UTIL" "$FBINK_LIBRARY" snapshot "$SNAPSHOT"; then
+	snapshot_taken=1
+	if [ -x "$FBINK_NOTIFY" ]; then
+		"$FBINK_NOTIFY" "$FBINK_LIBRARY" "Starting..." || true
+	fi
+else
+	echo "Could not snapshot the screen; continuing without a notification." >&2
+fi
+
+calendar_status=0
+set +e
+if [ "$snapshot_taken" = "1" ] && [ -x "$FBINK_NOTIFY" ]; then
+	"$FBINK_NOTIFY" "$FBINK_LIBRARY" "Syncing..." || true
+fi
 "$BACKUP_DIR/sync.sh" analytics
-
-finalized_marker="$FINALIZED_DIR/$target_month"             #finalized_marker 表示該月份已經在下一個月完成最終統計 = data/.finalized/2026-03
-change_marker="$DATA_DIR/.statistics-changed-$target_month" #JSON 有變更時，標記日曆圖片需要重新產生
-image_file="$IMAGE_DIR/$target_month.png"
-
-if [ "$finalize_previous" = false ] || [ ! -f "$finalized_marker" ]; then
-	#當月 || 上個月沒有封存，則重新產生月度統計
-	if [ "$finalize_previous" = true ]; then
-		fbink -qpm -y -2 "Last month's file is generating..."
-	else
-		fbink -qpm -y -2 "Current month's file is generating..."
-	fi
-
-	"$CALENDAR_DIR/calculateReadingStatistics.sh" "$target_month"
-
-	if [ -f "$change_marker" ]; then
-		fbink -qpm -y -2 "Reading statistics updated."
-	else
-		fbink -qpm -y -2 "Reading statistics already up to date."
-	fi
-
-	if [ "$finalize_previous" = true ]; then
-		: >"$finalized_marker" #建立一個零位元檔案，以標記上個月已經完成統計
-		fbink -qpm -y -2 "Last month's file is finalized."
-	fi
-else
-	fbink -qpm -y -2 "Last month's file is already finalized."
+if [ "$?" -ne 0 ]; then
+	calendar_status=1
 fi
 
-if [ -f "$change_marker" ] || [ ! -f "$image_file" ]; then
-	#JSON 有變更，圖片不存在，重畫
-	fbink -qpm -y -2 "Start Drawing..." &
+if [ "$snapshot_taken" = "1" ] && [ -x "$FBINK_NOTIFY" ]; then
+	"$FBINK_NOTIFY" "$FBINK_LIBRARY" "Calculating..." || true
+fi
+
+# Upgrade existing monthly JSON files that predate IsFinished.
+JSON_SCHEMA_DIR="$DATA_DIR/.json-schema-v1"
+mkdir -p "$JSON_SCHEMA_DIR"
+for existing_file in "$DATA_DIR"/????-??.json; do
+	[ -f "$existing_file" ] || continue
+	existing_name=$(basename "$existing_file")
+	existing_month=${existing_name%.json}
+	migration_marker="$JSON_SCHEMA_DIR/$existing_month"
+
+	[ -f "$migration_marker" ] && continue
+
+	if grep -q '"IsFinished"[[:space:]]*:' "$existing_file"; then
+		: >"$migration_marker"
+		continue
+	fi
+
+	if ! "$CALENDAR_DIR/calculateReadingStatistics.sh" "$existing_month"; then
+		calendar_status=1
+	fi
+	: >"$migration_marker"
+done
+
+if ! "$CALENDAR_DIR/calculateReadingStatistics.sh" "$target_month"; then
+	calendar_status=1
+fi
+
+if [ "$calendar_status" -eq 0 ]; then
 	cd "$CALENDAR_DIR"
-
-	if [ -n "$python_argument" ]; then
-		python readingCalendar.py "$python_argument"
-	else
-		python readingCalendar.py
+	./reading-calendar \
+		-nosnapshot \
+		-m "$target_month" \
+		-log "$LOG_FILE" &
+	calendar_pid=$!
+	wait "$calendar_pid"
+	calendar_status=$?
+	calendar_pid=
+	# The calendar exits with 75 when another app or framebuffer takeover is detected.
+	# Its old framebuffer snapshot must not overwrite the newly restored view.
+	if [ "$calendar_status" -eq 75 ]; then
+		snapshot_taken=0
+		calendar_status=0
 	fi
-
-	generated_file=$(awk -F': ' '/file_name:/ {print $2; exit}' "$LOG_FILE")
-	if [ -z "$generated_file" ]; then
-		fbink -qpm -y -2 "No file_name found." &
-		echo "No file_name found in the log." >&2
-		exit 1
-	fi
-
-	rm -f "$change_marker"
-	fbink -g file="$generated_file"
 else
-	fbink -qpm -y -2 "Showing cached calendar..."
-	fbink -q -g file="$image_file"
+	if [ "$snapshot_taken" = "1" ] &&
+	   [ -x "$FBINK_NOTIFY" ]; then
+		"$FBINK_NOTIFY" "$FBINK_LIBRARY" "Loading failed, please check log." || true
+		sleep 3
+	fi
+	restoreScreen
 fi
+set -e
+
+exit "$calendar_status"

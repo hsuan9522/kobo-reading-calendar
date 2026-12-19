@@ -18,12 +18,20 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/koreader/koxtoolchain:kobo-latest
+      options: --user 0
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.0"
 
       - name: Resolve hs-kobo-backup version
         id: backup
@@ -82,6 +90,7 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ steps.calendar.outputs.tag }}
           BACKUP_VERSION: ${{ steps.backup.outputs.tag }}
+          KOBO_CC: arm-kobo-linux-gnueabihf-gcc
         run: ./build.sh
 
       - name: Record hs-kobo-backup version

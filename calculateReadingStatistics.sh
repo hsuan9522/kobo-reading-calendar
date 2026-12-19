@@ -32,7 +32,6 @@ case "$mode" in
 esac
 
 DATA_DIR="$CALENDAR_DIR/data"
-CHANGE_MARKER="$DATA_DIR/.statistics-changed-$target_month"
 output_file="$DATA_DIR/$target_month.json"
 temporary_file="$DATA_DIR/.$target_month.json.$$"
 
@@ -42,19 +41,39 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 mkdir -p "$DATA_DIR"
-rm -f "$CHANGE_MARKER"
 
 "$SQLITE" "$DATABASE" <<EOF > "$temporary_file"
 .headers on
 .mode json
 SELECT
-    Date,
-    Title,
-    Author,
-    CAST(printf('%.1f', SUM(ReadingTime) / 60.0) AS REAL) AS TotalMinutesRead
-FROM Analytics
-WHERE strftime('%Y-%m', datetime(Date)) = '$target_month'
-GROUP BY Date, Title
+    a.Date,
+    a.Title,
+    a.Author,
+    CAST(printf('%.1f', SUM(a.ReadingTime) / 60.0) AS REAL) AS TotalMinutesRead,
+    CAST(printf('%.1f', (
+        SELECT SUM(history.ReadingTime) / 60.0
+        FROM Analytics history
+        WHERE history.Title = a.Title
+          AND history.Author = a.Author
+          AND date(history.Date) <= date(a.Date)
+    )) AS REAL) AS TotalBookMinutesRead,
+    CASE WHEN EXISTS (
+        SELECT 1
+        FROM Books b
+        WHERE b.___PercentRead = 100
+          AND substr(b.DateLastRead, 1, 10) = a.Date
+          AND (
+              b.Title = a.Title
+              OR b.BookTitle = a.Title
+          )
+          AND (
+              b.Attribution = a.Author
+              OR b.Author = a.Author
+          )
+    ) THEN 1 ELSE 0 END AS IsFinished
+FROM Analytics AS a
+WHERE strftime('%Y-%m', datetime(a.Date)) = '$target_month'
+GROUP BY a.Date, a.Title, a.Author
 HAVING TotalMinutesRead >= 1;
 EOF
 
@@ -64,5 +83,4 @@ fi
 
 if [ ! -f "$output_file" ] || ! cmp -s "$temporary_file" "$output_file"; then
     mv "$temporary_file" "$output_file"
-    : > "$CHANGE_MARKER"
 fi

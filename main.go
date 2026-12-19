@@ -130,7 +130,6 @@ func main() {
 		pre        = flag.String("pre", "", "獨占觸控、第一次畫圖前執行的 shell 指令")
 		post       = flag.String("post", "", "放開觸控後、結束前執行的 shell 指令")
 		logPath    = flag.String("log", "", "log 檔路徑（從 NickelMenu 啟動時建議設定）")
-		idle       = flag.Duration("idle", 1*time.Minute, "閒置多久自動離開（每次觸控都會重新計時）")
 		preview    = flag.String("preview", "", "只輸出畫布 PNG 到這個資料夾然後結束（不碰裝置，電腦上可跑）")
 		imgPath    = flag.String("img", "/tmp/kobo-touch-test.png", "暫存圖片路徑")
 		ssFlag     = flag.Int("ss", 2, "超取樣倍數（2 或 3 較平滑；1 = 關閉）")
@@ -220,6 +219,7 @@ func main() {
 	var fbink *fbinkLibrary
 	var fbinkFD int32
 	var fbinkScreen *fbinkDump
+	fullRefreshPending := true
 	if !*noDraw {
 		fbink, err = loadFBInk(*fbinkLib)
 		if err != nil {
@@ -241,10 +241,17 @@ func main() {
 			return
 		}
 		if fbink != nil {
-			if err := fbink.drawImage(fbinkFD, *imgPath); err != nil {
+			var err error
+			if fullRefreshPending {
+				err = fbink.drawImageFull(fbinkFD, *imgPath)
+			} else {
+				err = fbink.drawImage(fbinkFD, *imgPath)
+			}
+			if err != nil {
 				log.Printf("draw image failed: %v", err)
 			}
 		}
+		fullRefreshPending = false
 	}
 
 	// 離開時一定要放開觸控。程式即使被殺掉，核心也會自動放開。
@@ -307,17 +314,6 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 
-	idleTimer := time.NewTimer(*idle)
-	resetIdle := func() {
-		if !idleTimer.Stop() {
-			select {
-			case <-idleTimer.C:
-			default:
-			}
-		}
-		idleTimer.Reset(*idle)
-	}
-
 	dec := &tapDecoder{mt: dev.mt}
 	draw()
 
@@ -328,7 +324,6 @@ loop:
 			if !ok {
 				break loop
 			}
-			resetIdle()
 			fired, rx, ry := dec.feed(ev)
 			if !fired {
 				continue
@@ -452,9 +447,6 @@ loop:
 				}
 				draw()
 			}
-		case <-idleTimer.C:
-			log.Println("idle timeout, exiting")
-			break loop
 		case s := <-sig:
 			log.Printf("got signal %v, exiting", s)
 			break loop

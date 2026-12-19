@@ -8,6 +8,7 @@ int krc_fbink_dump(krc_fbink_session* session);
 int krc_fbink_restore(krc_fbink_session* session);
 int krc_fbink_free_dump(krc_fbink_session* session);
 int krc_fbink_print_image(krc_fbink_session* session, const char* path);
+int krc_fbink_print_image_full(krc_fbink_session* session, const char* path);
 int krc_fbink_wait(krc_fbink_session* session);
 void krc_fbink_close(krc_fbink_session* session);
 

@@ -93,6 +93,17 @@ int krc_fbink_print_image(krc_fbink_session* session, const char* path)
 	return session->print_image(session->fbfd, path, 0, 0, &session->config);
 }
 
+int krc_fbink_print_image_full(krc_fbink_session* session, const char* path)
+{
+	if (session == NULL) {
+		return -1;
+	}
+	session->config.is_flashing = true;
+	int rv = session->print_image(session->fbfd, path, 0, 0, &session->config);
+	session->config.is_flashing = false;
+	return rv;
+}
+
 
 int krc_fbink_wait(krc_fbink_session* session)
 {

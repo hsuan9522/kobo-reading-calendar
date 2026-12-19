@@ -69,6 +69,17 @@ func (l *fbinkLibrary) drawImage(fbfd int32, path string) error {
 	return nil
 }
 
+func (l *fbinkLibrary) drawImageFull(fbfd int32, path string) error {
+	cPath := C.CString(path)
+	defer C.free(unsafe.Pointer(cPath))
+
+	if rv := C.krc_fbink_print_image_full(l.session, cPath); rv < 0 {
+		return fmt.Errorf("fbink_print_image_full failed: %d", rv)
+	}
+	C.krc_fbink_wait(l.session)
+	return nil
+}
+
 func (l *fbinkLibrary) close(fbfd int32) {
 	C.krc_fbink_close(l.session)
 }

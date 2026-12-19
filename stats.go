@@ -758,6 +758,28 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 	if overflow > 0 {
 		cy := monthlyY + 15 + float64(titleCapacity-1)*rowH2
 		r.text(fmt.Sprintf("+%d", overflow), R, cy, 9.5, true, 30, 1, 0.5)
+		r.hline(colMid+6, R, cy+rowH2/2+3, 0.6, 200)
+	}
+	if len(rightTitles) == 0 && overflow == 0 {
+		for i := 0; i < len(leftTitles); i++ {
+			cy := monthlyY + 15 + float64(i)*rowH2
+			if i < len(leftTitles)-1 {
+				r.hline(L, R, cy+rowH2/2+3, 0.6, 200)
+			}
+		}
+	} else {
+		for i := 0; i < len(leftTitles); i++ {
+			cy := monthlyY + 15 + float64(i)*rowH2
+			if i < len(leftTitles)-1 {
+				r.hline(L, colMid-6, cy+rowH2/2+3, 0.6, 200)
+			}
+		}
+		for i := 0; i < len(rightTitles); i++ {
+			cy := monthlyY + 15 + float64(i)*rowH2
+			if i < len(rightTitles)-1 {
+				r.hline(colMid+6, R, cy+rowH2/2+3, 0.6, 200)
+			}
+		}
 	}
 
 	const footBot = 494.0
@@ -937,7 +959,7 @@ func RenderLoadingOverlay(base *image.Gray, w, h int, regPath, boldPath string) 
 
 	// 2. 再呼叫你原本的黑框與文字（確保畫框前顏色有設回黑色）
 	r.roundRect(183-50, 247-22, 100, 44, 8, 1.2, 0)
-	r.text("載入中…", 183, 243, 13, true, 0, 0.5, 0.5)
+	r.text("載入中…", 183, 243, 12, true, 0, 0.5, 0.5)
 	if r.err != nil {
 		return nil, r.err
 	}
@@ -1125,7 +1147,7 @@ func calendarBookColors(d StatsData) map[string]struct {
 	background int
 	text       int
 } {
-	palette := []int{200, 120, 40, 230, 175, 75, 150, 95}
+	palette := []int{200, 120, 40, 210, 175, 75, 150, 95}
 	colors := make(map[string]struct {
 		background int
 		text       int

@@ -82,7 +82,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes zstd
           curl -fL \
-            "https://github.com" \
+            "https://github.com/koreader/koxtoolchain/releases/download/2026.08/kobo.tar.zst" \
             -o /tmp/kobo.tar.zst
           mkdir -p /tmp/koxtoolchain-kobo
           zstd -d -c /tmp/kobo.tar.zst | tar -xf - -C /tmp/koxtoolchain-kobo

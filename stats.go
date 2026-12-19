@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -111,7 +112,7 @@ func LoadStats(dataDir, monthKey string) (StatsData, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(string(data)) == "" {
+		if len(bytes.TrimSpace(data)) == 0 {
 			return []readingJSONRecord{}, nil
 		}
 		var records []readingJSONRecord
@@ -316,7 +317,7 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 	}
 
 	if d.Page == 2 {
-		r.drawCalendarPage(d, L, R, hits, addHit)
+		r.drawCalendarPage(d, L, R, addHit)
 		if r.err != nil {
 			return nil, nil, r.err
 		}
@@ -419,25 +420,7 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 		}
 	}
 
-	// ---- 底部：關閉在左，上一頁／下一頁並排在右 ----
-	const (
-		footBot = 494.0 // 畫布底（1448 / 2.93 ≈ 494）
-		btnH    = 23.0
-	)
-	by := (footTop+footBot)/2 - btnH/2
-	r.hline(L, R, footTop, 1.0, 0)
-	r.closeButton(L, by, 35, btnH)
-	r.resetButton(L+41, by, 35, btnH)
-	r.pageButton(R-137, by, 65, btnH, "上一頁", d.Page > 1)
-	r.pageButton(R-65, by, 65, btnH, "下一頁", d.Page < d.Pages)
-	if d.Page > 1 {
-		addHit("prev", R-160, footTop, R-74, footBot)
-	}
-	if d.Page < d.Pages {
-		addHit("next", R-80, footTop, R+6, footBot)
-	}
-	addHit("close", L-6, footTop, L+54, footBot)
-	addHit("month_reset", L+35, footTop, L+95, footBot)
+	r.drawFooter(d, L, R, footTop, addHit)
 
 	if r.err != nil {
 		return nil, nil, r.err
@@ -527,7 +510,7 @@ func (r *renderer) drawBarChart(vals []int, x0, x1, top, bottom float64) {
 	}
 }
 
-func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]rect, addHit func(string, float64, float64, float64, float64)) {
+func (r *renderer) drawCalendarPage(d StatsData, L, R float64, addHit func(string, float64, float64, float64, float64)) {
 	// r.text("閱讀日曆", L, 82, 10.5, true, 0, 0, 0.5)
 	// r.text("點選書名查看每日閱讀時間", R, 82, 8, false, 110, 1, 0.5)
 
@@ -782,6 +765,11 @@ func (r *renderer) drawCalendarPage(d StatsData, L, R float64, hits map[string]r
 		}
 	}
 
+	r.drawFooter(d, L, R, footTop, addHit)
+}
+
+// Both pages use the same footer and button hit areas.
+func (r *renderer) drawFooter(d StatsData, L, R, footTop float64, addHit func(string, float64, float64, float64, float64)) {
 	const footBot = 494.0
 	const btnH = 23.0
 	by := (footTop+footBot)/2 - btnH/2

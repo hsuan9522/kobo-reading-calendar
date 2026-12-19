@@ -92,3 +92,20 @@ func (l *fbinkLibrary) drawImageFull(fbfd int32, path string) error {
 func (l *fbinkLibrary) close(fbfd int32) {
 	C.krc_fbink_close(l.session)
 }
+
+func (l *fbinkLibrary) watchMark(r rect) error {
+	if rv := C.krc_fbink_watch_mark(l.session, C.int(r.x0), C.int(r.y0), C.int(r.w()), C.int(r.h())); rv != 0 {
+		return fmt.Errorf("FBInk region capture failed: %d", rv)
+	}
+	return nil
+}
+
+func (l *fbinkLibrary) watchChanged() (bool, error) {
+	rv := C.krc_fbink_watch_changed(l.session)
+	if rv < 0 {
+		return false, fmt.Errorf("FBInk region comparison unavailable")
+	}
+	return rv != 0, nil
+}
+
+func (l *fbinkLibrary) watchClear() { C.krc_fbink_watch_clear(l.session) }

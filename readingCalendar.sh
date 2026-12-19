@@ -32,7 +32,7 @@ fi
 LOG_DIR="$NICKEL_HS_DIR/logs"
 LOG_FILE="$LOG_DIR/reading-calendar.log"
 mkdir -p "$LOG_DIR"
-exec >"$LOG_FILE" 2>&1
+exec >>"$LOG_FILE" 2>&1
 echo "=== Reading Calendar started: $(date) ==="
 
 export LD_LIBRARY_PATH="$NICKEL_HS_DIR/lib:${LD_LIBRARY_PATH:-}"
@@ -40,10 +40,50 @@ FBINK_NOTIFY="$NICKEL_HS_DIR/bin/fbink-notify"
 FBINK_LIBRARY="$NICKEL_HS_DIR/lib/libfbink.so.0"
 FBINK_UTIL="$NICKEL_HS_DIR/bin/fbink-util"
 SNAPSHOT="/tmp/kobo-reading-calendar-screen.bin"
+LOCK_DIR="/tmp/kobo-reading-calendar.lock"
 export HS_KOBO_BACKUP_SILENT=1
 
 snapshot_taken=0
 screen_restored=0
+calendar_pid=
+
+acquireLock() {
+	if mkdir "$LOCK_DIR" 2>/dev/null; then
+		echo "$$" >"$LOCK_DIR/pid"
+		return 0
+	fi
+
+	old_pid=""
+	if [ -f "$LOCK_DIR/pid" ]; then
+		old_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+	fi
+	if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+		echo "Reading Calendar is already running (PID $old_pid)." >&2
+		return 1
+	fi
+
+	rmdir "$LOCK_DIR" 2>/dev/null || true
+	if mkdir "$LOCK_DIR" 2>/dev/null; then
+		echo "$$" >"$LOCK_DIR/pid"
+		return 0
+	fi
+	echo "Could not acquire Reading Calendar lock." >&2
+	return 1
+}
+
+releaseLock() {
+	if [ -f "$LOCK_DIR/pid" ]; then
+		lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+		if [ "$lock_pid" = "$$" ]; then
+			rm -f "$LOCK_DIR/pid"
+			rmdir "$LOCK_DIR" 2>/dev/null || true
+		fi
+	fi
+}
+
+if ! acquireLock; then
+	exit 1
+fi
 
 restoreScreen() {
 	if [ "$snapshot_taken" = "1" ] && [ "$screen_restored" = "0" ] &&
@@ -58,9 +98,17 @@ restoreScreen() {
 }
 
 cleanupOnExit() {
+	if [ -n "$calendar_pid" ] && kill -0 "$calendar_pid" 2>/dev/null; then
+		kill -TERM "$calendar_pid" 2>/dev/null || true
+		wait "$calendar_pid" 2>/dev/null || true
+	fi
 	restoreScreen
+	releaseLock
 }
-trap cleanupOnExit EXIT HUP INT TERM
+trap cleanupOnExit EXIT
+trap 'snapshot_taken=0; exit 129' HUP
+trap 'snapshot_taken=0; exit 130' INT
+trap 'snapshot_taken=0; exit 143' TERM
 
 mkdir -p "$DATA_DIR"
 
@@ -71,7 +119,7 @@ rm -f "$CALENDAR_DIR/requirements-preview.txt"
 rm -f "$CALENDAR_DIR/_fbink.py" "$CALENDAR_DIR/_fbink.so"
 find "$CALENDAR_DIR" -type f -name '_fbink*.so' -delete
 find "$CALENDAR_DIR" -type f -name '*.pyc' -delete
-find "$CALENDAR_DIR" -type d -name '__pycache__' -empty -delete
+find "$CALENDAR_DIR" -type d -name '__pycache__' -exec rmdir '{}' ';' 2>/dev/null || true
 # Remove the legacy monthly image cache.
 rm -rf "$CALENDAR_DIR/image"
 
@@ -130,8 +178,17 @@ if [ "$calendar_status" -eq 0 ]; then
 	./reading-calendar \
 		-nosnapshot \
 		-m "$target_month" \
-		-log "$LOG_FILE"
+		-log "$LOG_FILE" &
+	calendar_pid=$!
+	wait "$calendar_pid"
 	calendar_status=$?
+	calendar_pid=
+	# The calendar exits with 75 when another app or framebuffer takeover is detected.
+	# Its old framebuffer snapshot must not overwrite the newly restored view.
+	if [ "$calendar_status" -eq 75 ]; then
+		snapshot_taken=0
+		calendar_status=0
+	fi
 else
 	if [ "$snapshot_taken" = "1" ] &&
 	   [ -x "$FBINK_NOTIFY" ]; then

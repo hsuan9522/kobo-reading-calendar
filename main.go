@@ -22,7 +22,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -30,6 +29,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -59,6 +59,21 @@ func clampMonth(month, earliest, latest time.Time) time.Time {
 		return latest
 	}
 	return month
+}
+
+const takeoverExitStatus = 75
+
+func framebufferBlanked() bool {
+	value, err := os.ReadFile("/sys/class/graphics/fb0/blank")
+	if err != nil {
+		return false
+	}
+	switch strings.TrimSpace(string(value)) {
+	case "", "0":
+		return false
+	default:
+		return true
+	}
 }
 
 func writePNG(path string, img image.Image) error {
@@ -132,27 +147,35 @@ func devicePreviewSizes(name string) ([]deviceSize, error) {
 }
 
 func main() {
+	if status := runCalendar(); status != 0 {
+		os.Exit(status)
+	}
+}
+
+func runCalendar() int {
 	var (
-		devPath    = flag.String("dev", "", "觸控裝置路徑，預設自動偵測")
-		screenW    = flag.Int("w", 1072, "螢幕寬度（Clara BW）")
-		screenH    = flag.Int("h", 1448, "螢幕高度（Clara BW）")
-		swapXY     = flag.Bool("swapxy", true, "觸控 X/Y 互換（Clara BW 需要）")
-		invX       = flag.Bool("invx", true, "觸控左右反向（Clara BW 需要）")
-		invY       = flag.Bool("invy", false, "觸控上下反向")
-		fbinkLib   = flag.String("fbink-lib", "../lib/libfbink.so.0", "shared bundled FBInk library")
-		pre        = flag.String("pre", "", "獨占觸控、第一次畫圖前執行的 shell 指令")
-		post       = flag.String("post", "", "放開觸控後、結束前執行的 shell 指令")
-		logPath    = flag.String("log", "", "log 檔路徑（從 NickelMenu 啟動時建議設定）")
-		preview    = flag.Bool("p", false, "本地預覽模式，輸出到 out/")
-		imgPath    = flag.String("img", "/tmp/kobo-touch-test.png", "暫存圖片路徑")
-		ssFlag     = flag.Int("ss", 2, "超取樣倍數（2 或 3 較平滑；1 = 關閉）")
-		noDraw     = flag.Bool("nodraw", false, "不呼叫 fbink，只看觸控 log")
-		noSnapshot = flag.Bool("nosnapshot", false, "不自行 snapshot／restore 螢幕，由呼叫端管理")
-		fontReg    = flag.String("font", "fonts/NotoSansTC-Regular.ttf", "一般字型 (.ttf)，相對路徑以執行檔所在資料夾為準")
-		fontBold   = flag.String("fontbold", "fonts/NotoSansTC-Bold.ttf", "粗體字型 (.ttf)")
-		page       = flag.Int("page", 1, "預覽起始頁（1 或 2）")
-		monthArg   = flag.String("m", time.Now().Format("2006-01"), "月份（YYYY-MM）")
-		device     = flag.String("d", "clara", "裝置代號：nia, clara, libra, forma, sage, elipsa, all")
+		devPath     = flag.String("dev", "", "觸控裝置路徑，預設自動偵測")
+		screenW     = flag.Int("w", 1072, "螢幕寬度（Clara BW）")
+		screenH     = flag.Int("h", 1448, "螢幕高度（Clara BW）")
+		swapXY      = flag.Bool("swapxy", true, "觸控 X/Y 互換（Clara BW 需要）")
+		invX        = flag.Bool("invx", true, "觸控左右反向（Clara BW 需要）")
+		invY        = flag.Bool("invy", false, "觸控上下反向")
+		rotation    = flag.Int("rotation", 0, "畫布旋轉角度（0/90/180/270；預設不額外旋轉）")
+		idleTimeout = flag.Duration("idle", 0, "閒置多久後放開觸控並結束；0 停用")
+		fbinkLib    = flag.String("fbink-lib", "../lib/libfbink.so.0", "shared bundled FBInk library")
+		pre         = flag.String("pre", "", "獨占觸控、第一次畫圖前執行的 shell 指令")
+		post        = flag.String("post", "", "放開觸控後、結束前執行的 shell 指令")
+		logPath     = flag.String("log", "", "log 檔路徑（從 NickelMenu 啟動時建議設定）")
+		preview     = flag.Bool("p", false, "本地預覽模式，輸出到 out/")
+		imgPath     = flag.String("img", "/tmp/kobo-touch-test.png", "暫存圖片路徑")
+		ssFlag      = flag.Int("ss", 2, "超取樣倍數（2 或 3 較平滑；1 = 關閉）")
+		noDraw      = flag.Bool("nodraw", false, "不呼叫 fbink，只看觸控 log")
+		noSnapshot  = flag.Bool("nosnapshot", false, "不自行 snapshot／restore 螢幕，由呼叫端管理")
+		fontReg     = flag.String("font", "fonts/NotoSansTC-Regular.ttf", "一般字型 (.ttf)，相對路徑以執行檔所在資料夾為準")
+		fontBold    = flag.String("fontbold", "fonts/NotoSansTC-Bold.ttf", "粗體字型 (.ttf)")
+		page        = flag.Int("page", 1, "預覽起始頁（1 或 2）")
+		monthArg    = flag.String("m", time.Now().Format("2006-01"), "月份（YYYY-MM）")
+		device      = flag.String("d", "clara", "裝置代號：nia, clara, libra, forma, sage, elipsa, all")
 	)
 	flag.Parse()
 
@@ -165,7 +188,7 @@ func main() {
 	if *logPath != "" {
 		if f, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 			defer f.Close()
-			log.SetOutput(io.MultiWriter(os.Stderr, f))
+			log.SetOutput(f)
 		} else {
 			log.Printf("open log %s failed: %v", *logPath, err)
 		}
@@ -271,7 +294,7 @@ func main() {
 			}
 			log.Println("wrote", out)
 		}
-		return
+		return 0
 	}
 
 	dev, err := findTouch(*devPath)
@@ -280,15 +303,28 @@ func main() {
 	}
 	log.Printf("touch device %s (%q) mt=%v X[%d..%d] Y[%d..%d]",
 		dev.path, dev.name, dev.mt, dev.minX, dev.maxX, dev.minY, dev.maxY)
-	log.Printf("touch mapping: screen=%dx%d swapXY=%t invX=%t invY=%t",
-		*screenW, *screenH, *swapXY, *invX, *invY)
+	activeRotation := *rotation
+	log.Printf("touch mapping: screen=%dx%d swapXY=%t invX=%t invY=%t rotation=%d",
+		*screenW, *screenH, *swapXY, *invX, *invY, activeRotation)
 
-	m := mapping{w: *screenW, h: *screenH, swapXY: *swapXY, invX: *invX, invY: *invY}
-
+	m := mapping{
+		w:        *screenW,
+		h:        *screenH,
+		swapXY:   *swapXY,
+		invX:     *invX,
+		invY:     *invY,
+		rotation: activeRotation,
+	}
 	fullRefreshPending := true
+	// Serialize framebuffer captures with our own draws and FBInk shutdown.
+	var screenMu sync.Mutex
+	var screenWatch screenWatchState
+	watchStopped := false
 
 	// 把畫布整張畫到螢幕（x=0, y=0）。
 	draw := func() {
+		screenMu.Lock()
+		defer screenMu.Unlock()
 		if err := writePNG(*imgPath, img); err != nil {
 			log.Printf("write png failed: %v", err)
 			return
@@ -297,6 +333,8 @@ func main() {
 			return
 		}
 		if fbink != nil {
+			screenWatch.reset()
+			fbink.watchClear()
 			var err error
 			if fullRefreshPending {
 				err = fbink.drawImageFull(fbinkFD, *imgPath)
@@ -305,6 +343,12 @@ func main() {
 			}
 			if err != nil {
 				log.Printf("draw image failed: %v", err)
+			} else if closeRect, ok := hits["close"]; ok {
+				if err := fbink.watchMark(closeRect); err != nil {
+					log.Printf("screen watch unavailable: %v", err)
+				} else {
+					screenWatch.armed = true
+				}
 			}
 		}
 		fullRefreshPending = false
@@ -312,16 +356,34 @@ func main() {
 
 	// 離開時一定要放開觸控。程式即使被殺掉，核心也會自動放開。
 	cleaned := false
+	takeoverDetected := false
+	var releaseTouchOnce sync.Once
+	releaseTouch := func() {
+		releaseTouchOnce.Do(func() {
+			if err := dev.grab(false); err != nil {
+				log.Printf("ungrab failed: %v", err)
+			}
+			dev.f.Close()
+			log.Println("touch released")
+		})
+	}
 	cleanup := func() {
 		if cleaned {
 			return
 		}
 		cleaned = true
-		if !*noSnapshot && fbink != nil && fbinkScreen != nil {
-			if err := fbink.restoreScreen(fbinkFD, fbinkScreen); err != nil {
-				log.Printf("restore failed: %v", err)
-			} else {
-				log.Println("screen snapshot restored")
+		// Release the exclusive input grab before any framebuffer or shell work.
+		releaseTouch()
+		screenMu.Lock()
+		watchStopped = true
+		screenMu.Unlock()
+		if fbinkScreen != nil && fbink != nil {
+			if !*noSnapshot && !takeoverDetected && !framebufferBlanked() {
+				if err := fbink.restoreScreen(fbinkFD, fbinkScreen); err != nil {
+					log.Printf("restore failed: %v", err)
+				} else {
+					log.Println("screen snapshot restored")
+				}
 			}
 			fbink.freeDump(fbinkScreen)
 			fbinkScreen = nil
@@ -329,11 +391,6 @@ func main() {
 		if fbink != nil {
 			fbink.close(fbinkFD)
 		}
-		if err := dev.grab(false); err != nil {
-			log.Printf("ungrab failed: %v", err)
-		}
-		dev.f.Close()
-		log.Println("touch released")
 		shell(*post)
 	}
 	defer cleanup()
@@ -349,7 +406,8 @@ func main() {
 	}
 	shell(*pre)
 	if err := dev.grab(true); err != nil {
-		log.Fatalf("grab failed: %v", err)
+		log.Printf("grab failed: %v", err)
+		return 1
 	}
 	log.Println("touch grabbed")
 
@@ -369,17 +427,116 @@ func main() {
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sig)
+	takeoverExit := make(chan string, 1)
+	watchDone := make(chan struct{})
+	defer close(watchDone)
+
+	var exitOnce sync.Once
+	requestTakeoverExit := func(reason string) {
+		exitOnce.Do(func() {
+			releaseTouch()
+			log.Printf("touch release requested: %s", reason)
+			select {
+			case takeoverExit <- reason:
+			default:
+			}
+		})
+	}
+
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchDone:
+				return
+			case <-ticker.C:
+				if framebufferBlanked() {
+					requestTakeoverExit("framebuffer blanked")
+					return
+				}
+			}
+		}
+	}()
+
+	var idle *time.Timer
+	var idleC <-chan time.Time
+	if *idleTimeout > 0 {
+		idle = time.NewTimer(*idleTimeout)
+		idleC = idle.C
+		defer idle.Stop()
+	}
+	resetIdle := func() {
+		if idle == nil {
+			return
+		}
+		if !idle.Stop() {
+			select {
+			case <-idle.C:
+			default:
+			}
+		}
+		idle.Reset(*idleTimeout)
+	}
 
 	dec := &tapDecoder{mt: dev.mt}
 	draw()
+	if fbink != nil {
+		go func() {
+			ticker := time.NewTicker(200 * time.Millisecond)
+			defer ticker.Stop()
+			captureFailed := false
+			for {
+				select {
+				case <-watchDone:
+					return
+				case <-ticker.C:
+					screenMu.Lock()
+					if watchStopped {
+						screenMu.Unlock()
+						return
+					}
+					trigger := false
+					if screenWatch.armed {
+						changed, err := fbink.watchChanged()
+						if err != nil {
+							if !captureFailed {
+								log.Printf("screen watch: %v", err)
+							}
+							captureFailed = true
+							screenWatch.bad = 0
+						} else {
+							captureFailed = false
+							trigger = screenWatch.observe(changed)
+						}
+					}
+					if trigger {
+						screenMu.Unlock()
+						requestTakeoverExit("close button region changed")
+						return
+					}
+					screenMu.Unlock()
+				}
+			}
+		}()
+	}
 
 loop:
 	for {
 		select {
+		case reason := <-takeoverExit:
+			takeoverDetected = true
+			log.Printf("takeover detected: %s", reason)
+			break loop
+		case <-idleC:
+			log.Println("idle timeout; exiting")
+			break loop
 		case ev, ok := <-events:
 			if !ok {
 				break loop
 			}
+			resetIdle()
 			fired, rx, ry := dec.feed(ev)
 			if !fired {
 				continue
@@ -508,6 +665,10 @@ loop:
 			break loop
 		}
 	}
+	if takeoverDetected {
+		return takeoverExitStatus
+	}
+	return 0
 }
 
 // =====================================================================
@@ -732,6 +893,7 @@ func (t *tapDecoder) feed(ev inputEvent) (fired bool, x, y int32) {
 type mapping struct {
 	w, h               int
 	swapXY, invX, invY bool
+	rotation           int
 }
 
 func (m mapping) apply(d *touchDev, rx, ry int32) (int, int) {
@@ -755,5 +917,18 @@ func (m mapping) apply(d *touchDev, rx, ry int32) (int, int) {
 		}
 		return v
 	}
-	return int(clamp(nx) * float64(m.w-1)), int(clamp(ny) * float64(m.h-1))
+	x := clamp(nx)
+	y := clamp(ny)
+	cx := int(x * float64(m.w-1))
+	cy := int(y * float64(m.h-1))
+	switch m.rotation {
+	case 90:
+		return cy, m.w - 1 - cx
+	case 180:
+		return m.w - 1 - cx, m.h - 1 - cy
+	case 270:
+		return m.h - 1 - cy, cx
+	default:
+		return cx, cy
+	}
 }

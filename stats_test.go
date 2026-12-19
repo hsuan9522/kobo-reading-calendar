@@ -7,6 +7,15 @@ import (
 	"testing"
 )
 
+func TestMappingDefaultRotationPreservesCoordinates(t *testing.T) {
+	dev := &touchDev{minX: 0, maxX: 100, minY: 0, maxY: 100}
+	m := mapping{w: 100, h: 200, swapXY: false}
+	x, y := m.apply(dev, 25, 50)
+	if x != 24 || y != 99 {
+		t.Fatalf("default mapping = (%d,%d), want (24,99)", x, y)
+	}
+}
+
 func TestDevicePreviewSizes(t *testing.T) {
 	tests := map[string][2]int{
 		"nia":    {758, 1024},

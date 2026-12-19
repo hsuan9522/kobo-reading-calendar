@@ -19,7 +19,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/koreader/koxtoolchain:kobo-latest
+      image: koreader/kobase:2.0.0-22.04
       options: --user 0
 
     steps:
@@ -27,6 +27,23 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
+      - name: Checkout koxtoolchain
+        uses: actions/checkout@v6
+        with:
+          repository: koreader/koxtoolchain
+          path: vendor/koxtoolchain
+
+      - name: Build Kobo toolchain
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            autoconf automake bison flex gawk gperf help2man libncurses-dev \
+            libtool-bin rsync texinfo
+
+          cd vendor/koxtoolchain
+          ./gen-tc.sh kobo
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -91,7 +108,9 @@ jobs:
           PACKAGE_VERSION: ${{ steps.calendar.outputs.tag }}
           BACKUP_VERSION: ${{ steps.backup.outputs.tag }}
           KOBO_CC: arm-kobo-linux-gnueabihf-gcc
-        run: ./build.sh
+        run: |
+          source vendor/koxtoolchain/refs/x-compile.sh kobo env bare
+          ./build.sh
 
       - name: Record hs-kobo-backup version
         if: github.event_name == 'repository_dispatch'

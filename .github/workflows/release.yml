@@ -7,6 +7,11 @@ on:
     tags:
       - "v*"
 
+# 1. 新增：同一個分支有新推送時，自動取消還在跑的舊任務（Tag 發布不取消）
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 permissions:
   contents: read
   actions: read
@@ -52,7 +57,7 @@ jobs:
             const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
               owner: context.repo.owner,
               repo: context.repo.repo,
-              workflow_id: "release.yml",
+              workflow_id: "release.yml", // 請確保此檔案名稱確實為 release.yml
               branch: "master",
               event: "push",
               head_sha: process.env.RELEASE_COMMIT,
@@ -69,7 +74,17 @@ jobs:
           repository: koreader/koxtoolchain
           path: vendor/koxtoolchain
 
+      # 2. 新增：快取編譯好的 Kobo Toolchain (/home/ctng/x-tools)
+      - name: Cache Kobo toolchain
+        id: cache-toolchain
+        uses: actions/cache@v4
+        with:
+          path: /home/ctng/x-tools
+          key: kobo-toolchain-${{ hashFiles('vendor/koxtoolchain/refs/x-compile.sh') }}
+
+      # 3. 優化：只有在沒有快取時，才執行漫長的 GCC 編譯
       - name: Build Kobo toolchain
+        if: steps.cache-toolchain.outputs.cache-hit != 'true'
         shell: bash
         run: |
           sudo apt-get update
@@ -84,6 +99,16 @@ jobs:
 
           runuser -u ctng -- env HOME=/home/ctng CI=1 \
             bash -lc 'cd "$GITHUB_WORKSPACE/vendor/koxtoolchain" && ./gen-tc.sh kobo'
+
+      # 確保快取還原後 ctng 使用者與目錄權限存在
+      - name: Ensure ctng user exists
+        if: steps.cache-toolchain.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          if ! id ctng >/dev/null 2>&1; then
+            useradd --create-home --shell /bin/bash ctng
+          fi
+          chown -R ctng:ctng /home/ctng/x-tools
 
       - name: Setup Go
         uses: actions/setup-go@v6

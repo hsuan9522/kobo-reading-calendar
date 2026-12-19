@@ -26,8 +26,9 @@ I think the default setting is enabled. If you've read books and consistently
 can't find the data in this table, it may be worth checking this setting.
 
 Since the data in the AnalyticsEvent table may disappear in some situations,
-missing previous reading statistics are not necessarily a bug. I recommend
-running “Analyze” once before connecting to Wi-Fi.
+missing previous reading statistics are not necessarily a bug. Run
+**HS 閱讀統計** before connecting to Wi-Fi to sync and preserve the available
+reading activity in the backup database.
 
 The bundled HS Kobo Backup scripts sync analytics and book information into
 `HsKobo.sqlite`. The calendar exports monthly JSON files from this database.

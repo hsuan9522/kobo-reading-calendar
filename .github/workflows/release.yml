@@ -2,31 +2,66 @@ name: Build and release
 
 on:
   push:
+    branches:
+      - master
     tags:
       - "v*"
-  repository_dispatch:
-    types:
-      - hs-kobo-backup-released
-
-concurrency:
-  group: release
-  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 jobs:
-  release:
+  build:
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
     container:
       image: koreader/kobase:2.0.0-22.04
       options: --user 0
+    outputs:
+      backup_tag: ${{ steps.backup.outputs.tag }}
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        id: release_commit
+        shell: bash
+        run: |
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Invalid release tag: ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD origin/master || {
+            echo "The tag must point to a commit on master." >&2
+            exit 1
+          }
+          echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Confirm master build succeeded for this commit
+        if: github.ref_type == 'tag'
+        uses: actions/github-script@v7
+        env:
+          RELEASE_COMMIT: ${{ steps.release_commit.outputs.sha }}
+        with:
+          script: |
+            const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: "release.yml",
+              branch: "master",
+              event: "push",
+              head_sha: process.env.RELEASE_COMMIT,
+              status: "success",
+              per_page: 100
+            });
+            if (!runs.length) {
+              core.setFailed("No successful master build exists for the tagged commit.");
+            }
 
       - name: Checkout koxtoolchain
         uses: actions/checkout@v6
@@ -58,20 +93,12 @@ jobs:
       - name: Resolve hs-kobo-backup version
         id: backup
         shell: bash
-        env:
-          DISPATCH_BACKUP_TAG: ${{ github.event.client_payload.backup_tag }}
         run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "repository_dispatch" ]]; then
-            backup_tag="${DISPATCH_BACKUP_TAG}"
-          else
-            backup_tag=$(tr -d '[:space:]' < HS_KOBO_BACKUP_VERSION)
-          fi
-
+          backup_tag=$(tr -d '[:space:]' < HS_KOBO_BACKUP_VERSION)
           if [[ ! "${backup_tag}" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
             echo "Invalid hs-kobo-backup tag: ${backup_tag}" >&2
             exit 1
           fi
-
           echo "tag=${backup_tag}" >> "${GITHUB_OUTPUT}"
 
       - name: Checkout hs-kobo-backup
@@ -81,36 +108,10 @@ jobs:
           ref: ${{ steps.backup.outputs.tag }}
           path: vendor/hs-kobo-backup
 
-      - name: Resolve Calendar release tag
-        id: calendar
-        shell: bash
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-            calendar_tag="${GITHUB_REF_NAME}"
-          else
-            latest_tag=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)
-            if [[ ! "${latest_tag}" =~ ^v([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
-              echo "Cannot determine the latest Calendar version: ${latest_tag}" >&2
-              exit 1
-            fi
-
-            major="${BASH_REMATCH[1]}"
-            minor="${BASH_REMATCH[2]}"
-            patch="${BASH_REMATCH[4]:-0}"
-            calendar_tag="v${major}.${minor}.$((patch + 1))"
-
-            if git rev-parse "refs/tags/${calendar_tag}" >/dev/null 2>&1; then
-              echo "Calendar tag already exists: ${calendar_tag}" >&2
-              exit 1
-            fi
-          fi
-
-          echo "tag=${calendar_tag}" >> "${GITHUB_OUTPUT}"
-
       - name: Build KoboRoot.tgz
         shell: bash
         env:
-          PACKAGE_VERSION: ${{ steps.calendar.outputs.tag }}
+          PACKAGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
           BACKUP_VERSION: ${{ steps.backup.outputs.tag }}
           KOBO_CC: arm-kobo-linux-gnueabihf-gcc
           HOME: /home/ctng
@@ -118,41 +119,33 @@ jobs:
           source vendor/koxtoolchain/refs/x-compile.sh kobo env bare
           ./build.sh
 
-      - name: Record hs-kobo-backup version
-        if: github.event_name == 'repository_dispatch'
-        env:
-          BACKUP_TAG: ${{ steps.backup.outputs.tag }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          printf '%s\n' "${BACKUP_TAG}" > HS_KOBO_BACKUP_VERSION
+      - name: Upload KoboRoot.tgz
+        uses: actions/upload-artifact@v4
+        with:
+          name: KoboRoot
+          path: dist/KoboRoot.tgz
+          if-no-files-found: error
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add HS_KOBO_BACKUP_VERSION
+  release:
+    if: github.ref_type == 'tag' && !github.event.deleted
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
-          if git diff --cached --quiet; then
-            echo "HS_KOBO_BACKUP_VERSION already contains ${BACKUP_TAG}." >&2
-            exit 1
-          fi
-
-          git commit -m "[Dependency] Update hs-kobo-backup to ${BACKUP_TAG}"
-          git push origin "HEAD:${DEFAULT_BRANCH}"
-
-      - name: Create Calendar tag
-        if: github.event_name == 'repository_dispatch'
-        env:
-          CALENDAR_TAG: ${{ steps.calendar.outputs.tag }}
-          BACKUP_TAG: ${{ steps.backup.outputs.tag }}
-        run: |
-          git tag -a "${CALENDAR_TAG}" \
-            -m "Release ${CALENDAR_TAG} with hs-kobo-backup ${BACKUP_TAG}"
-          git push origin "${CALENDAR_TAG}"
+    steps:
+      - name: Download KoboRoot.tgz
+        uses: actions/download-artifact@v4
+        with:
+          name: KoboRoot
+          path: dist
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          CALENDAR_TAG: ${{ steps.calendar.outputs.tag }}
-          BACKUP_TAG: ${{ steps.backup.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          CALENDAR_TAG: ${{ github.ref_name }}
+          BACKUP_TAG: ${{ needs.build.outputs.backup_tag }}
         run: |
           gh release create "${CALENDAR_TAG}" \
             "dist/KoboRoot.tgz" \

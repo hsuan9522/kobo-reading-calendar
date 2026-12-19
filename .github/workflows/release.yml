@@ -7,7 +7,7 @@ on:
     tags:
       - "v*"
 
-# 1. 新增：同一個分支有新推送時，自動取消還在跑的舊任務（Tag 發布不取消）
+# 同一個分支有新推送時，自動取消尚未跑完的舊任務（Tag 發布不取消）
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
@@ -20,9 +20,6 @@ jobs:
   build:
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-latest
-    container:
-      image: koreader/kobase:2.0.0-22.04
-      options: --user 0
     outputs:
       backup_tag: ${{ steps.backup.outputs.tag }}
 
@@ -32,6 +29,7 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 防呆檢查 1：確認 Tag 格式正確且指向 master 上的 Commit
       - name: Check release tag
         if: github.ref_type == 'tag'
         id: release_commit
@@ -47,6 +45,7 @@ jobs:
           }
           echo "sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
 
+      # 防呆檢查 2：確認這個 Commit 在 master 上已經成功 Build 過了
       - name: Confirm master build succeeded for this commit
         if: github.ref_type == 'tag'
         uses: actions/github-script@v7
@@ -57,7 +56,7 @@ jobs:
             const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
               owner: context.repo.owner,
               repo: context.repo.repo,
-              workflow_id: "release.yml", // 請確保此檔案名稱確實為 release.yml
+              workflow_id: "release.yml", // 請確保此檔案名稱為 release.yml
               branch: "master",
               event: "push",
               head_sha: process.env.RELEASE_COMMIT,
@@ -68,47 +67,30 @@ jobs:
               core.setFailed("No successful master build exists for the tagged commit.");
             }
 
-      - name: Checkout koxtoolchain
-        uses: actions/checkout@v6
-        with:
-          repository: koreader/koxtoolchain
-          path: vendor/koxtoolchain
-
-      # 2. 新增：快取編譯好的 Kobo Toolchain (/home/ctng/x-tools)
-      - name: Cache Kobo toolchain
-        id: cache-toolchain
+      # 快取下載好的預編譯工具鏈
+      - name: Cache Kobo cross compiler
+        id: cache-compiler
         uses: actions/cache@v4
         with:
-          path: /home/ctng/x-tools
-          key: kobo-toolchain-${{ hashFiles('vendor/koxtoolchain/refs/x-compile.sh') }}
+          path: /tmp/koxtoolchain-kobo
+          key: koxtoolchain-kobo-2026.08
 
-      # 3. 優化：只有在沒有快取時，才執行漫長的 GCC 編譯
-      - name: Build Kobo toolchain
-        if: steps.cache-toolchain.outputs.cache-hit != 'true'
-        shell: bash
+      # 免編譯 GCC：直接下載官方預編譯好的工具鏈（約 10 秒完成）
+      - name: Install Kobo cross compiler
+        if: steps.cache-compiler.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            autoconf automake bison flex gawk gperf help2man libncurses-dev \
-            libtool-bin rsync texinfo util-linux
+          sudo apt-get install --yes zstd
+          curl -fL \
+            "https://github.com" \
+            -o /tmp/kobo.tar.zst
+          mkdir -p /tmp/koxtoolchain-kobo
+          zstd -d -c /tmp/kobo.tar.zst | tar -xf - -C /tmp/koxtoolchain-kobo
 
-          if ! id ctng >/dev/null 2>&1; then
-            useradd --create-home --shell /bin/bash ctng
-          fi
-          chown -R ctng:ctng vendor/koxtoolchain
-
-          runuser -u ctng -- env HOME=/home/ctng CI=1 \
-            bash -lc 'cd "$GITHUB_WORKSPACE/vendor/koxtoolchain" && ./gen-tc.sh kobo'
-
-      # 確保快取還原後 ctng 使用者與目錄權限存在
-      - name: Ensure ctng user exists
-        if: steps.cache-toolchain.outputs.cache-hit == 'true'
-        shell: bash
+      - name: Set compiler environment
         run: |
-          if ! id ctng >/dev/null 2>&1; then
-            useradd --create-home --shell /bin/bash ctng
-          fi
-          chown -R ctng:ctng /home/ctng/x-tools
+          echo "/tmp/koxtoolchain-kobo/x-tools/arm-kobo-linux-gnueabihf/bin" >> "${GITHUB_PATH}"
+          echo "KOBO_CC=/tmp/koxtoolchain-kobo/x-tools/arm-kobo-linux-gnueabihf/bin/arm-kobo-linux-gnueabihf-gcc" >> "${GITHUB_ENV}"
 
       - name: Setup Go
         uses: actions/setup-go@v6
@@ -138,13 +120,10 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
           BACKUP_VERSION: ${{ steps.backup.outputs.tag }}
-          KOBO_CC: arm-kobo-linux-gnueabihf-gcc
-          HOME: /home/ctng
-        run: |
-          source vendor/koxtoolchain/refs/x-compile.sh kobo env bare
-          ./build.sh
+        run: ./build.sh
 
       - name: Upload KoboRoot.tgz
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: KoboRoot

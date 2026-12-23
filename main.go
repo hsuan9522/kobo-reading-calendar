@@ -226,10 +226,7 @@ func runCalendar() int {
 		*screenH = selectedDevices[0].h
 	}
 
-	var (
-		img  *image.Gray
-		hits map[string]rect
-	)
+	view := calendarView{month: currentMonth, data: data}
 	var fbink *fbinkLibrary
 	var fbinkFD int32
 	var fbinkScreen *fbinkDump
@@ -263,11 +260,11 @@ func runCalendar() int {
 
 	// rerender 重新產生畫布（資料或頁碼變了就呼叫）。
 	rerender := func() error {
-		im, h, err := RenderStats(data, *screenW, *screenH, *fontReg, *fontBold)
+		im, h, err := RenderStats(view.data, *screenW, *screenH, *fontReg, *fontBold)
 		if err != nil {
 			return err
 		}
-		img, hits = im, h
+		view.img, view.hits = im, h
 		return nil
 	}
 	if err := rerender(); err != nil {
@@ -325,7 +322,7 @@ func runCalendar() int {
 	draw := func() {
 		screenMu.Lock()
 		defer screenMu.Unlock()
-		if err := writePNG(*imgPath, img); err != nil {
+		if err := writePNG(*imgPath, view.img); err != nil {
 			log.Printf("write png failed: %v", err)
 			return
 		}
@@ -343,7 +340,7 @@ func runCalendar() int {
 			}
 			if err != nil {
 				log.Printf("draw image failed: %v", err)
-			} else if closeRect, ok := hits["close"]; ok {
+			} else if closeRect, ok := view.hits["close"]; ok {
 				if err := fbink.watchMark(closeRect); err != nil {
 					log.Printf("screen watch unavailable: %v", err)
 				} else {
@@ -486,6 +483,36 @@ func runCalendar() int {
 		idle.Reset(*idleTimeout)
 	}
 
+	loadingOverlay := func() (*image.Gray, error) {
+		return RenderLoadingOverlay(view.img, *screenW, *screenH, *fontReg, *fontBold)
+	}
+	changePage := func(page int) {
+		err := view.change(loadingOverlay, draw, func() error {
+			view.data.Page = page
+			return rerender()
+		})
+		if err != nil {
+			log.Printf("change to page %d failed: %v", page, err)
+		}
+	}
+	changeMonth := func(month time.Time) {
+		monthKey := month.Format("2006-01")
+		err := view.change(loadingOverlay, draw, func() error {
+			nextData, err := LoadStats(dataDir, monthKey)
+			if err != nil {
+				return err
+			}
+			if view.data.Page <= nextData.Pages {
+				nextData.Page = view.data.Page
+			}
+			view.month, view.data = month, nextData
+			return rerender()
+		})
+		if err != nil {
+			log.Printf("change to month %s failed: %v", monthKey, err)
+		}
+	}
+
 	dec := &tapDecoder{mt: dev.mt}
 	draw()
 	if fbink != nil {
@@ -551,121 +578,41 @@ loop:
 			cx, cy := m.apply(dev, rx, ry) // 畫布從 (0,0) 開始，與螢幕座標相同
 			log.Printf("tap raw=(%d,%d) canvas=(%d,%d)", rx, ry, cx, cy)
 
-			name := hitStats(hits, cx, cy)
+			name := hitStats(view.hits, cx, cy)
 			switch name {
 			case "close":
 				log.Println("close pressed")
 				break loop
 			case "prev":
-				if data.Page > 1 {
-					data.Page--
-					loading, err := RenderLoadingOverlay(img, *screenW, *screenH, *fontReg, *fontBold)
-					if err != nil {
-						log.Printf("render loading failed: %v", err)
-					} else {
-						img = loading
-						hits = map[string]rect{}
-						draw()
-					}
-					if err := rerender(); err != nil {
-						log.Printf("render failed: %v", err)
-						continue
-					}
-					draw()
+				if view.data.Page > 1 {
+					changePage(view.data.Page - 1)
 				}
 			case "next":
-				if data.Page < data.Pages {
-					data.Page++
-					loading, err := RenderLoadingOverlay(img, *screenW, *screenH, *fontReg, *fontBold)
-					if err != nil {
-						log.Printf("render failed: %v", err)
-					} else {
-						img = loading
-						hits = map[string]rect{}
-						draw()
-					}
-					if err := rerender(); err != nil {
-						log.Printf("render failed: %v", err)
-						continue
-					}
-					draw()
+				if view.data.Page < view.data.Pages {
+					changePage(view.data.Page + 1)
 				}
 			case "month_reset":
 				now := time.Now()
 				targetMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
-				if currentMonth.Equal(targetMonth) {
+				if view.month.Equal(targetMonth) {
 					continue
 				}
-				currentPage := data.Page
-				loading, err := RenderLoadingOverlay(img, *screenW, *screenH, *fontReg, *fontBold)
-				if err != nil {
-					log.Printf("render loading failed: %v", err)
-				} else {
-					img = loading
-					hits = map[string]rect{}
-					draw()
-				}
-				currentMonth = targetMonth
-				nextData, err := LoadStats(dataDir, currentMonth.Format("2006-01"))
-				if err != nil {
-					log.Printf("load month %s failed: %v", currentMonth.Format("2006-01"), err)
+				changeMonth(targetMonth)
+			case "month_prev":
+				earliestMonth := time.Date(2023, time.January, 1, 0, 0, 0, 0, time.Local)
+				if view.month.Year() == earliestMonth.Year() && view.month.Month() == earliestMonth.Month() {
+					log.Println("already at earliest month: 2023-01")
 					continue
 				}
-				data = nextData
-				if currentPage <= data.Pages {
-					data.Page = currentPage
-				}
-				if err := rerender(); err != nil {
-					log.Printf("render failed: %v", err)
+				changeMonth(view.month.AddDate(0, -1, 0))
+			case "month_next":
+				now := time.Now()
+				latestMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+				if view.month.Year() == latestMonth.Year() && view.month.Month() == latestMonth.Month() {
+					log.Println("already at latest month:", latestMonth.Format("2006-01"))
 					continue
 				}
-				draw()
-			case "month_prev", "month_next":
-				if name == "month_prev" {
-					earliestMonth := time.Date(2023, time.January, 1, 0, 0, 0, 0, time.Local)
-					if currentMonth.Year() == earliestMonth.Year() && currentMonth.Month() == earliestMonth.Month() {
-						log.Println("already at earliest month: 2023-01")
-						continue
-					}
-					currentMonth = currentMonth.AddDate(0, -1, 0)
-				} else {
-					now := time.Now()
-					latestMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
-					if currentMonth.Year() == latestMonth.Year() && currentMonth.Month() == latestMonth.Month() {
-						log.Println("already at latest month:", latestMonth.Format("2006-01"))
-						continue
-					}
-					currentMonth = currentMonth.AddDate(0, 1, 0)
-				}
-				loading, err := RenderLoadingOverlay(img, *screenW, *screenH, *fontReg, *fontBold)
-				if err != nil {
-					log.Printf("render loading failed: %v", err)
-				} else {
-					img = loading
-					hits = map[string]rect{}
-					draw()
-				}
-				currentPage := data.Page
-				monthKey := currentMonth.Format("2006-01")
-				nextData, err := LoadStats(dataDir, monthKey)
-				if err != nil {
-					log.Printf("load month %s failed: %v", monthKey, err)
-					if name == "month_prev" {
-						currentMonth = currentMonth.AddDate(0, 1, 0)
-					} else {
-						currentMonth = currentMonth.AddDate(0, -1, 0)
-					}
-					continue
-				}
-				data = nextData
-				if currentPage <= data.Pages {
-					data.Page = currentPage
-				}
-				if err := rerender(); err != nil {
-					log.Printf("render failed: %v", err)
-					continue
-				}
-				draw()
+				changeMonth(view.month.AddDate(0, 1, 0))
 			}
 		case s := <-sig:
 			log.Printf("got signal %v, exiting", s)

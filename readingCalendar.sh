@@ -47,6 +47,14 @@ snapshot_taken=0
 screen_restored=0
 calendar_pid=
 
+# A leftover PID may have been reused by an unrelated process, so also check
+# that it is this script. If /proc is unreadable, assume it is still running.
+isCalendarRunning() {
+	[ -n "$1" ] && [ "$1" != "$$" ] && kill -0 "$1" 2>/dev/null || return 1
+	[ -r "/proc/$1/cmdline" ] || return 0
+	tr '\000' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -q 'readingCalendar\.sh'
+}
+
 acquireLock() {
 	if mkdir "$LOCK_DIR" 2>/dev/null; then
 		echo "$$" >"$LOCK_DIR/pid"
@@ -57,11 +65,13 @@ acquireLock() {
 	if [ -f "$LOCK_DIR/pid" ]; then
 		old_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
 	fi
-	if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+	if isCalendarRunning "$old_pid"; then
 		echo "Reading Calendar is already running (PID $old_pid)." >&2
 		return 1
 	fi
 
+	# rmdir only removes an empty directory, so drop the stale PID file first.
+	rm -f "$LOCK_DIR/pid"
 	rmdir "$LOCK_DIR" 2>/dev/null || true
 	if mkdir "$LOCK_DIR" 2>/dev/null; then
 		echo "$$" >"$LOCK_DIR/pid"

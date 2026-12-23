@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/color"
 	stdpng "image/png"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -117,7 +118,9 @@ func LoadStats(dataDir, monthKey string) (StatsData, error) {
 		}
 		var records []readingJSONRecord
 		if err := json.Unmarshal(data, &records); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", path, err)
+			// 損壞或格式不符的月份當成沒有資料，畫面以空白顯示。
+			log.Printf("treat broken month as empty: %s: %v", path, err)
+			return []readingJSONRecord{}, nil
 		}
 		return records, nil
 	}
@@ -225,7 +228,9 @@ func LoadStats(dataDir, monthKey string) (StatsData, error) {
 	for _, path := range files {
 		records, err := readRecords(path)
 		if err != nil {
-			return StatsData{}, err
+			// 其他月份讀取失敗只影響熱度圖，不該擋住目前月份。
+			log.Printf("skip month in heatmap: %v", err)
+			continue
 		}
 		yearDaily := make(map[int]int)
 		for _, record := range records {

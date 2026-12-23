@@ -214,6 +214,7 @@ func runCalendar() int {
 	if err != nil {
 		log.Fatal(err)
 	}
+	data.CalendarFirst = calendarFirst(besideExe("settings.conf"))
 	if *page == 2 {
 		data.Page = 2
 	}
@@ -505,6 +506,7 @@ func runCalendar() int {
 			if view.data.Page <= nextData.Pages {
 				nextData.Page = view.data.Page
 			}
+			nextData.CalendarFirst = view.data.CalendarFirst
 			view.month, view.data = month, nextData
 			return rerender()
 		})

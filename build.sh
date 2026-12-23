@@ -88,6 +88,7 @@ cp -p "$BACKUP_SOURCE/src/runBackup.sh"              "$BACKUP_DIR/"
 
 cp -p "$PROJECT_DIR/calculateReadingStatistics.sh" "$CALENDAR_DIR/"
 cp -p "$PROJECT_DIR/readingCalendar.sh"            "$CALENDAR_DIR/"
+cp -p "$PROJECT_DIR/settings.example.conf"         "$CALENDAR_DIR/"
 
 cp -R "$PROJECT_DIR/fonts" "$CALENDAR_DIR/"
 cp -R "$PROJECT_DIR/assets" "$CALENDAR_DIR/"

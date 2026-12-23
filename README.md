@@ -27,7 +27,7 @@ can't find the data in this table, it may be worth checking this setting.
 
 Since the data in the AnalyticsEvent table may disappear in some situations,
 missing previous reading statistics are not necessarily a bug. Run
-**HS 閱讀統計** before connecting to Wi-Fi to sync and preserve the available
+**閱讀統計日曆** before connecting to Wi-Fi to sync and preserve the available
 reading activity in the backup database.
 
 The bundled HS Kobo Backup scripts sync analytics and book information into
@@ -68,12 +68,27 @@ Back up your device before installing.
    [release](https://github.com/hsuan9522/kobo-reading-calendar/releases).
 3. Copy it to the `.kobo/` folder on your Kobo, then safely eject the device.
    Kobo will install the package and restart automatically.
-4. Open **HS 閱讀統計** from NickelMenu on the home screen or in the reader.
+4. Open **閱讀統計日曆** from NickelMenu on the home screen or in the reader.
 
 The same package can be used for a first install or an upgrade. Existing reading
 data is preserved. The launcher syncs analytics, updates monthly JSON files,
 and starts the Go application. See
 `.adds/nickel-hs/logs/reading-calendar.log` for runtime messages.
+
+## Settings
+
+The monthly statistics page opens first by default. To open the reading
+calendar first, connect the Kobo to a computer and rename
+`settings.example.conf` in `.adds/nickel-hs/reading-calendar/` to
+`settings.conf`. It contains this setting
+
+```ini
+first_page=calendar
+```
+
+The change applies the next time the calendar is opened. To go back to the
+default, use `first_page=stats` or delete the file. Upgrades do not change
+`settings.conf`.
 
 ## Installed files
 
@@ -96,6 +111,8 @@ and starts the Go application. See
         ├── readingCalendar.sh       # launcher
         ├── calculateReadingStatistics.sh
         ├── reading-calendar         # Go application
+        ├── settings.example.conf
+        ├── settings.conf           # optional, created by the user
         ├── data/                   # YYYY-MM.json
         ├── fonts/
         └── assets/
@@ -134,6 +151,7 @@ go run . -p -m 2024-02 -d clara -page 2
 
 Preview mode reads existing `data/YYYY-MM.json` files and writes PNGs to
 `out/`. The `-m` flag selects the month and `-page` selects the page.
+The page order follows `settings.conf` in the project folder, if there is one.
 Use `-d all` to render all supported resolutions.
 
 | Model | Resolution |

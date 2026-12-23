@@ -134,3 +134,32 @@ func TestMonthlyTitleColumns(t *testing.T) {
 		})
 	}
 }
+
+func TestCalendarFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.conf")
+	if calendarFirst(path) {
+		t.Error("missing file: calendar is first")
+	}
+	for content, want := range map[string]bool{
+		"":                                 false,
+		"first_page=stats\n":               false,
+		"first_page=3\n":                   false,
+		"#first_page=calendar\n":           false,
+		"# x\r\nfirst_page = calendar\r\n": true,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := calendarFirst(path); got != want {
+			t.Errorf("%q: calendarFirst = %t, want %t", content, got, want)
+		}
+		d := StatsData{Page: 1, CalendarFirst: want}
+		if d.showsCalendar() != want {
+			t.Errorf("%q: wrong first page", content)
+		}
+		d.Page = 2
+		if d.showsCalendar() == want {
+			t.Errorf("%q: wrong second page", content)
+		}
+	}
+}

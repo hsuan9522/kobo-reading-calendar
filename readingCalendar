@@ -1,5 +1,5 @@
-menu_item   :main   :HS 閱讀統計   :cmd_spawn  :quiet:/mnt/onboard/.adds/nickel-hs/reading-calendar/readingCalendar.sh
+menu_item   :main   :閱讀統計日曆   :cmd_spawn  :quiet:/mnt/onboard/.adds/nickel-hs/reading-calendar/readingCalendar.sh
 chain_failure   :dbg_msg   :無法啟動閱讀統計，請檢查 .adds/nickel-hs/logs/reading-calendar.log
 
-menu_item   :reader   :HS 閱讀統計   :cmd_spawn  :quiet:/mnt/onboard/.adds/nickel-hs/reading-calendar/readingCalendar.sh
+menu_item   :reader   :閱讀統計日曆   :cmd_spawn  :quiet:/mnt/onboard/.adds/nickel-hs/reading-calendar/readingCalendar.sh
 chain_failure   :dbg_msg   :無法啟動閱讀統計，請檢查 .adds/nickel-hs/logs/reading-calendar.log

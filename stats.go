@@ -54,6 +54,25 @@ type StatsData struct {
 	Habit        []uint8 // 全年每天的強度 0..4，index 0 = 1/1，長度 = 該年天數
 	Books        []BookStat
 	Calendar     []CalendarDay
+
+	CalendarFirst bool // 月曆頁排在第一頁（settings.conf 的 first_page）
+}
+
+// calendarFirst 讀取設定檔，只有 first_page=calendar 時月曆頁在前，其他情況都是統計頁在前。
+func calendarFirst(path string) bool {
+	content, _ := os.ReadFile(path)
+	for _, line := range strings.Split(string(content), "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		if strings.TrimSpace(key) == "first_page" {
+			return strings.TrimSpace(value) == "calendar"
+		}
+	}
+	return false
+}
+
+// showsCalendar 回報目前頁碼對應的是月曆頁還是統計頁。
+func (d StatsData) showsCalendar() bool {
+	return (d.Page == 1) == d.CalendarFirst
 }
 
 var (
@@ -321,7 +340,7 @@ func RenderStats(d StatsData, w, h int, regPath, boldPath string) (*image.Gray, 
 		addHit("month_next", 310, 40, 356, 80)
 	}
 
-	if d.Page == 2 {
+	if d.showsCalendar() {
 		r.drawCalendarPage(d, L, R, addHit)
 		if r.err != nil {
 			return nil, nil, r.err
